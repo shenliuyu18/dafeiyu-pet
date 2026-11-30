@@ -67,6 +67,7 @@ const setLang = document.getElementById('set-lang');
 const setMemeOrder = document.getElementById('set-meme-order');
 const setPowerSave = document.getElementById('set-powersave');
 const setAutoUpdate = document.getElementById('set-autoupdate');
+const setIncludePrerelease = document.getElementById('set-include-prerelease');
 const setLedgerSrc = document.getElementById('set-ledger-src');
 const setBack = document.getElementById('set-back');
 const setTitle = document.getElementById('set-title');
@@ -481,6 +482,7 @@ settingsEl.addEventListener('click', (e) => {
   else if (btn.dataset.memeorder) applyMemeOrder(btn.dataset.memeorder, true);
   else if (btn.dataset.powersave) applyPowerSave(btn.dataset.powersave, true);
   else if (btn.dataset.autoupdate) applyAutoUpdate(btn.dataset.autoupdate === '1', true);
+  else if (btn.dataset.prerelease !== undefined) applyIncludePrerelease(btn.dataset.prerelease === '1', true);
   else if (btn.id === 'pomo-minus') applyPomoMin(S.pomoMin - POMO_STEP, true);
   else if (btn.id === 'pomo-plus') applyPomoMin(S.pomoMin + POMO_STEP, true);
   else if (btn.id === 'app-pick') pickLinkedApp();

@@ -10,6 +10,136 @@ import (
 	"time"
 )
 
+func TestCmpVersionNumericPrereleaseIdentifiers(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"v1.5.5-beta.10", "1.5.5-beta.2", 1},
+		{"1.5.5-beta.2", "1.5.5-beta.10", -1},
+		{"1.5.5-rc.1", "1.5.5-beta.99", 1},
+		{"1.5.5", "1.5.5-rc.1", 1},
+		{"1.5.5-beta.1", "1.5.5-beta.1", 0},
+	}
+	for _, tc := range cases {
+		if got := cmpVersion(tc.a, tc.b); got != tc.want {
+			t.Fatalf("cmpVersion(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestCmpVersionPrereleasePrefixExhaustion(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.5.5-beta", "1.5.5-beta.0", -1},
+		{"1.5.5-beta.0", "1.5.5-beta", 1},
+		{"1.5.5-beta.1", "1.5.5-beta.1.0", -1},
+		{"1.5.5-beta.1.0", "1.5.5-beta.1", 1},
+		{"1.5.5-rc.1", "1.5.5-rc.1", 0},
+		{"1.5.5-beta.99999999999999999999", "1.5.5-beta.100000000000000000000", -1},
+	}
+	for _, tc := range cases {
+		if got := cmpVersion(tc.a, tc.b); got != tc.want {
+			t.Fatalf("cmpVersion(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+		if got := cmpVersion(tc.b, tc.a); got != -tc.want {
+			t.Fatalf("cmpVersion(%q, %q) = %d, want %d", tc.b, tc.a, got, -tc.want)
+		}
+	}
+}
+
+func TestStalePrereleaseResponseDoesNotPopulateCache(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		_, _ = io.WriteString(w, `[{"tag_name":"v9.9.9-beta.1","draft":false}]`)
+	}))
+	defer srv.Close()
+	a := &App{state: defaultState()}
+	a.mu.Lock()
+	generation := a.updateGeneration
+	a.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.fetchLatestReleaseFromIfCurrent(srv.Client(), srv.URL, generation)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not start")
+	}
+	a.mu.Lock()
+	a.setIncludePrereleaseLocked(true)
+	a.mu.Unlock()
+	unblock()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("stale response was accepted after switching update channel")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stale request did not return")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.releaseRaw != nil || a.releaseETag != "" || a.releaseLastMod != "" {
+		t.Fatalf("stale response populated cache: etag=%q lastMod=%q raw=%v", a.releaseETag, a.releaseLastMod, a.releaseRaw)
+	}
+}
+
+func TestFetchLatestReleaseFromSkipsDraftReleases(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `[
+			{"tag_name":"v9.0.0-draft","draft":true,"prerelease":false},
+			{"tag_name":"v1.5.5-beta.1","draft":false,"prerelease":true},
+			{"tag_name":"v1.5.4","draft":false,"prerelease":false}
+		]`)
+	}))
+	defer srv.Close()
+	a := &App{}
+	got, err := a.fetchLatestReleaseFrom(srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag := strv(got["tag_name"], ""); tag != "v1.5.5-beta.1" {
+		t.Fatalf("selected release = %q, want first non-draft release", tag)
+	}
+}
+
+func TestIncludePrereleaseDefaultsOff(t *testing.T) {
+	if got := boolv(defaultState()["includePrerelease"], true); got {
+		t.Fatal("includePrerelease must default to false")
+	}
+}
+
+func TestSetIncludePrereleaseClearsUpdateCache(t *testing.T) {
+	a := &App{
+		state:          defaultState(),
+		lastUpdate:     map[string]interface{}{"latest": "v1.5.4"},
+		lastUpdateAt:   time.Now(),
+		releaseETag:    "etag",
+		releaseLastMod: "last-mod",
+		releaseRaw:     map[string]interface{}{"tag_name": "v1.5.4"},
+	}
+	a.mu.Lock()
+	a.setIncludePrereleaseLocked(true)
+	a.mu.Unlock()
+	if !boolv(a.state["includePrerelease"], false) {
+		t.Fatal("includePrerelease was not enabled")
+	}
+	if a.lastUpdate != nil || !a.lastUpdateAt.IsZero() || a.releaseETag != "" || a.releaseLastMod != "" || a.releaseRaw != nil {
+		t.Fatalf("update cache was not cleared: %#v", a)
+	}
+}
+
 func TestAssetMatchesVariant(t *testing.T) {
 	cases := []struct {
 		name string

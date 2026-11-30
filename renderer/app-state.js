@@ -26,6 +26,7 @@ const S = {
   ledgerSource: 'deepseek',
   apiKeys: {},
   autoUpdate: false,
+  includePrerelease: false,
   customQuips: [],
   useCustomQuips: true,
   pinnedActions: {},

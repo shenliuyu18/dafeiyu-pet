@@ -29,6 +29,33 @@ func destroyTestWindow(h uintptr) {
 	destroyWindow.Call(h)
 }
 
+func TestFullscreenHideCommitGateUsesCandidateState(t *testing.T) {
+	a := &App{}
+	if !a.canCommitFullscreenHideLocked(0) {
+		t.Fatal("candidate hide should be committable before decider.hidden is set")
+	}
+	a.panelOpen = true
+	if a.canCommitFullscreenHideLocked(0) {
+		t.Fatal("open panel must block fullscreen hide")
+	}
+	a.panelOpen = false
+	a.fsGeneration = 1
+	if a.canCommitFullscreenHideLocked(0) {
+		t.Fatal("stale generation must block fullscreen hide")
+	}
+}
+
+func TestFullscreenPauseSkipsAlreadyHidden(t *testing.T) {
+	a := &App{panelOpen: true}
+	if !a.fullscreenPauseAllowedLocked() {
+		t.Fatal("panel should pause new fullscreen hide candidates")
+	}
+	a.fsHidden = true
+	if a.fullscreenPauseAllowedLocked() {
+		t.Fatal("already hidden window must keep polling for fullscreen recovery")
+	}
+}
+
 func TestWindowCoversMonitor(t *testing.T) {
 	user32 := syscall.NewLazyDLL("user32.dll")
 	getSystemMetrics := user32.NewProc("GetSystemMetrics")

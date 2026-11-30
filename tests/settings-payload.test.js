@@ -23,6 +23,7 @@ function sampleS() {
     autoActionSec: 30,
     ledgerSource: 'auto',
     autoUpdate: true,
+    includePrerelease: true,
     onlyPrimarySound: true,
     multiWarnOff: false,
     customQuips: 'a\nb',
@@ -56,6 +57,7 @@ test('设置载荷逐字段映射', () => {
     autoActionSec: 30,
     ledgerSource: 'auto',
     autoUpdate: true,
+    includePrerelease: true,
     onlyPrimarySound: true,
     multiWarnOff: false,
     customQuips: 'a\nb',
@@ -66,7 +68,7 @@ test('设置载荷逐字段映射', () => {
 
 test('设置载荷只含白名单字段', () => {
   const out = settingsPayload(sampleS(), 1);
-  assert.equal(Object.keys(out).length, 25);
+  assert.equal(Object.keys(out).length, 26);
   assert.equal('pomoRunning' in out, false);
   assert.equal('bubbleTimer' in out, false);
   assert.equal('onlyPrimarySound' in out, true);

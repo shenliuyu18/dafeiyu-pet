@@ -8,6 +8,14 @@ function applyAutoUpdate(on, save) {
   if (save) saveSettings();
 }
 
+function applyIncludePrerelease(on, save) {
+  const changed = S.includePrerelease !== !!on;
+  S.includePrerelease = !!on;
+  syncSettingsUI();
+  if (changed && typeof resetUpdateChannelUI === 'function') resetUpdateChannelUI();
+  if (save) saveSettings();
+}
+
 function refreshAutostartHint() {
   if (!setAutoStartHint || typeof api.autostartStatus !== 'function') return;
   Promise.resolve()

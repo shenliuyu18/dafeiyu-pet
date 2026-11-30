@@ -68,6 +68,15 @@ function resetUpdateButtons() {
   if (updateLanzou) updateLanzou.disabled = false;
 }
 
+function resetUpdateChannelUI() {
+  updateInfo = null;
+  clearUpdateError();
+  showUpdateButtons(false);
+  const i = window.PetLib && window.PetLib.i18n;
+  updateHint.textContent = i && i.T ? i.T('检查 GitHub Releases 是否有新版本') : '检查 GitHub Releases 是否有新版本';
+  relayoutUpdatePanel();
+}
+
 async function doCheckUpdate() {
   if (updateDownloading || updateChecking) return;
   updateChecking = true;

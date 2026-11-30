@@ -38,6 +38,9 @@ func updateErrorCode(err error) string {
 func cmpVersion(a, b string) int {
 	parse := func(s string) (nums []int, pre string) {
 		s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+		if i := strings.IndexByte(s, '+'); i >= 0 {
+			s = s[:i]
+		}
 		if i := strings.IndexByte(s, '-'); i >= 0 {
 			pre = s[i+1:]
 			s = s[:i]
@@ -65,25 +68,106 @@ func cmpVersion(a, b string) int {
 			return -1
 		}
 	}
-	if pa == pb {
-		return 0
-	}
-	if pa == "" {
-		return 1
-	}
-	if pb == "" {
-		return -1
-	}
-	if pa > pb {
-		return 1
-	}
-	return -1
+	return comparePrerelease(pa, pb)
 }
 
-const githubLatestReleaseURL = "https://api.github.com/repos/shenliuyu18/dafeiyu-pet/releases/latest"
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
-func (a *App) fetchLatestRelease() (map[string]interface{}, error) {
-	return a.fetchLatestReleaseFrom(&http.Client{Timeout: 8 * time.Second}, githubLatestReleaseURL)
+func comparePrerelease(a, b string) int {
+	if a == b {
+		return 0
+	}
+	if a == "" {
+		return 1
+	}
+	if b == "" {
+		return -1
+	}
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) || i < len(bs); i++ {
+		if i >= len(as) {
+			return -1
+		}
+		if i >= len(bs) {
+			return 1
+		}
+		x, y := as[i], bs[i]
+		if x == y {
+			continue
+		}
+		xnum, ynum := allDigits(x), allDigits(y)
+		if xnum && ynum {
+			x = strings.TrimLeft(x, "0")
+			y = strings.TrimLeft(y, "0")
+			if len(x) != len(y) {
+				if len(x) > len(y) {
+					return 1
+				}
+				return -1
+			}
+			if x != y {
+				if x > y {
+					return 1
+				}
+				return -1
+			}
+			continue
+		}
+		if xnum != ynum {
+			if xnum {
+				return -1
+			}
+			return 1
+		}
+		if x > y {
+			return 1
+		}
+		return -1
+	}
+	return 0
+}
+
+const (
+	githubLatestReleaseURL = "https://api.github.com/repos/shenliuyu18/dafeiyu-pet/releases/latest"
+	githubReleasesURL      = "https://api.github.com/repos/shenliuyu18/dafeiyu-pet/releases?per_page=10"
+)
+
+func updateReleaseURL(includePrerelease bool) string {
+	if includePrerelease {
+		return githubReleasesURL
+	}
+	return githubLatestReleaseURL
+}
+
+func (a *App) fetchLatestRelease(generation uint64) (map[string]interface{}, error) {
+	url := updateReleaseURL(a.getBool("includePrerelease", false))
+	return a.fetchLatestReleaseFromIfCurrent(&http.Client{Timeout: 8 * time.Second}, url, generation)
+}
+
+func (a *App) fetchLatestReleaseFromIfCurrent(client *http.Client, url string, generation uint64) (map[string]interface{}, error) {
+	release, err := a.fetchLatestReleaseFrom(client, url)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if generation != a.updateGeneration {
+		a.releaseETag = ""
+		a.releaseLastMod = ""
+		a.releaseRaw = nil
+		return nil, fmt.Errorf("%s", t3("更新检查设置已改变，请重新检查", "Update channel changed; please check again", "更新設定が変更されました。もう一度確認してください"))
+	}
+	return release, nil
 }
 
 // fetchLatestReleaseFrom 带 ETag / Last-Modified 条件请求：304 时直接复用上一份
@@ -124,11 +208,25 @@ func (a *App) fetchLatestReleaseFrom(client *http.Client, url string) (map[strin
 		}
 	}
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 2<<20))
-	var j map[string]interface{}
-	if json.Unmarshal(body, &j) != nil {
+	var raw interface{}
+	if json.Unmarshal(body, &raw) != nil {
 		return nil, fmt.Errorf("%s", t3("GitHub 返回解析失败", "Failed to parse the GitHub response", "GitHub の応答を解析できません"))
 	}
-	if strv(j["tag_name"], "") == "" {
+	var j map[string]interface{}
+	switch v := raw.(type) {
+	case map[string]interface{}:
+		j = v
+	case []interface{}:
+		for _, item := range v {
+			release, _ := item.(map[string]interface{})
+			if boolv(release["draft"], false) || strv(release["tag_name"], "") == "" {
+				continue
+			}
+			j = release
+			break
+		}
+	}
+	if j == nil || strv(j["tag_name"], "") == "" {
 		return nil, fmt.Errorf("%s", t3("没有找到发布版本", "No release found", "リリースが見つかりません"))
 	}
 	a.mu.Lock()
@@ -171,8 +269,9 @@ func (a *App) CheckUpdate() map[string]interface{} {
 		a.mu.Unlock()
 		return cached
 	}
+	generation := a.updateGeneration
 	a.mu.Unlock()
-	j, err := a.fetchLatestRelease()
+	j, err := a.fetchLatestRelease(generation)
 	if err != nil {
 		return map[string]interface{}{"current": cur, "error": err.Error()}
 	}
@@ -202,6 +301,10 @@ func (a *App) CheckUpdate() map[string]interface{} {
 	}
 	if strv(out["error"], "") == "" {
 		a.mu.Lock()
+		if generation != a.updateGeneration {
+			a.mu.Unlock()
+			return map[string]interface{}{"current": cur, "error": t3("更新检查设置已改变，请重新检查", "Update channel changed; please check again", "更新設定が変更されました。もう一度確認してください")}
+		}
 		a.lastUpdate = out
 		a.lastUpdateAt = time.Now()
 		a.mu.Unlock()

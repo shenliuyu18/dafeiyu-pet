@@ -62,6 +62,7 @@ function syncSettingsUI() {
   syncSegmentButtons(setMemeOrder, (btn) => btn.dataset.memeorder === S.memeOrder);
   syncSegmentButtons(setPowerSave, (btn) => btn.dataset.powersave === S.powerSave);
   syncSegmentButtons(setAutoUpdate, (btn) => (btn.dataset.autoupdate === '1') === S.autoUpdate);
+  syncSegmentButtons(setIncludePrerelease, (btn) => (btn.dataset.prerelease === '1') === S.includePrerelease);
   setAppName.textContent = S.launchApp ? S.launchApp.split(/[\\/]/).pop() : '未设置';
   setAppName.title = S.launchApp || '';
   syncSegmentButtons(document.getElementById('set-only-primary-sound'), (btn) => (btn.dataset.onlyprimary === '1') === S.onlyPrimarySound);
@@ -110,6 +111,9 @@ function applySharedSettings(set) {
   if (nextSrc !== S.ledgerSource) S.ledger = null;
   S.ledgerSource = nextSrc;
   S.autoUpdate = set.autoUpdate === true;
+  const includePrerelease = set.includePrerelease === true;
+  if (includePrerelease !== S.includePrerelease && typeof resetUpdateChannelUI === 'function') resetUpdateChannelUI();
+  S.includePrerelease = includePrerelease;
   S.onlyPrimarySound = set.onlyPrimarySound === true;
   S.multiWarnOff = set.multiWarnOff === true;
   S.customQuips = Array.isArray(set.customQuips) ? set.customQuips : [];

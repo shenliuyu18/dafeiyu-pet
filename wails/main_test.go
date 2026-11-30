@@ -2,6 +2,31 @@ package main
 
 import "testing"
 
+func TestFirstFrameReadyMarksFrontendReady(t *testing.T) {
+	a := &App{}
+	a.FirstFrameReady()
+	if !a.frontendReady {
+		t.Fatal("FirstFrameReady did not mark the frontend ready")
+	}
+	a.FirstFrameReady()
+	if !a.frontendReady {
+		t.Fatal("repeated FirstFrameReady cleared the ready flag")
+	}
+}
+
+func TestPanelAndDragInvalidateFullscreenDecision(t *testing.T) {
+	a := &App{state: defaultState()}
+	a.SetPanel(true)
+	panelGeneration := a.fsGeneration
+	if panelGeneration == 0 {
+		t.Fatal("opening a panel did not invalidate an in-flight fullscreen decision")
+	}
+	a.SetDragging(true)
+	if a.fsGeneration <= panelGeneration {
+		t.Fatal("starting a drag did not invalidate an in-flight fullscreen decision")
+	}
+}
+
 func TestAllowedURL(t *testing.T) {
 	allowed := []string{
 		"https://github.com/shenliuyu18/dafeiyu-pet",

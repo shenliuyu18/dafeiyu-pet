@@ -323,6 +323,14 @@
           <div class="set-hint">关闭时只在托盘提示新版本；开启后每天首次启动会检查更新，发现新版本自动下载、静默安装并重启桌宠</div>
         </div>
         <div class="set-sec">
+          <div class="set-label">检查测试版更新</div>
+          <div class="set-row" id="set-include-prerelease">
+            <button data-prerelease="0">关闭</button>
+            <button data-prerelease="1">开启</button>
+          </div>
+          <div class="set-hint">开启后检查 GitHub Releases 时会包含 beta/rc 等测试版；自动更新也会遵循此设置。</div>
+        </div>
+        <div class="set-sec">
           <div class="set-label">版本 <b id="set-version">-</b></div>
           <div class="set-row">
             <button id="check-update">检查 GitHub 更新</button>

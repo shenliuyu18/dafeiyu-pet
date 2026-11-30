@@ -85,7 +85,6 @@ func (h *fullscreenHysteresis) step(active bool, now time.Time) fullscreenDecisi
 		if !h.restoredAt.IsZero() && now.Sub(h.restoredAt) < h.rehideDelay {
 			return fsDecisionNone
 		}
-		h.hidden = true
 		h.hits = h.confirmTicks
 		return fsDecisionHide
 	}
@@ -104,11 +103,23 @@ func (h *fullscreenHysteresis) step(active bool, now time.Time) fullscreenDecisi
 	if now.Sub(h.clearSince) < h.restoreDelay {
 		return fsDecisionNone
 	}
+	return fsDecisionRestore
+}
+
+func (h *fullscreenHysteresis) commitHide(now time.Time) {
+	h.normalize()
+	h.hidden = true
+	h.hits = h.confirmTicks
+	h.clears = 0
+	h.clearSince = time.Time{}
+}
+
+func (h *fullscreenHysteresis) commitRestore(now time.Time) {
+	h.normalize()
 	h.hidden = false
 	h.clears = 0
 	h.clearSince = time.Time{}
 	h.restoredAt = now
-	return fsDecisionRestore
 }
 
 // suppress 用于「启动/手动叫出时前台已经是全屏」：直接进入隐藏态，不要求先攒命中。

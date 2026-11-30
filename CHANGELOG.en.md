@@ -4,14 +4,13 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [1.5.5-beta.1] - 2026-11-28
+## [1.5.5] - 2026-11-30
 
-> Pre-release: the multi-pet, quit and screen-flash changes still need real-device confirmation and may change before the stable release.
-
-Main changes since 1.5.4: you can now keep several pets at once — launching the app again just adds another one. Character, position and Pomodoro are per pet, while language, size, font and ledger settings are shared. A single tray icon remains and is handed over automatically when the main pet quits.
+Main changes since 1.5.4: you can now keep several pets at once — launching the app again just adds another one. Character, position and Pomodoro are per pet, while language, size, font and ledger settings are shared. A single tray icon remains and is handed over automatically when the main pet quits. This release also adds a first-frame display gate (fixing a full-screen black flash when adding a pet), concurrency hardening for multi-pet quit and restore, and an optional prerelease update channel.
 
 ### Added
 
+-   **Prerelease update check**: Settings → Version gains "Check for prerelease updates", off by default. When enabled, both manual checks and automatic updates include beta/rc prereleases from GitHub Releases; switching the channel discards any in-flight result from the old channel
 -   **Quantity reminder switch**: Settings → Multiple pets now offers "Ask before the 5th pet / Do not ask again". With the reminder off, "Add another pet" adds one immediately without a dialog
 -   **Multiple pets**: launch the app again (or use "Add another pet" in the context menu / Settings → Multiple pets) to add one, up to 16 at once. Beyond 4 pets a confirmation reminds you that each uses about 290 MB and ~23% of one core while roaming
 -   **Settings → Multiple pets**: shows the current count and this pet's role (main / secondary), adds or quits all pets, and offers an "each plays sound / main pet only" switch to cut noise
@@ -25,6 +24,7 @@ Main changes since 1.5.4: you can now keep several pets at once — launching th
 -   Update checks and installation are handled by the main pet, which forwards results to the others; all pets are asked to quit before installing and the same count is restored afterwards
 -   Shared settings (language, size, font, sound, ledger and keys) broadcast to the other pets as soon as one changes them
 -   Character pack installs, font imports and manifest migration are serialized across processes so two pets cannot corrupt the same directory
+-   Update checks and installs keep the existing ETag / Last-Modified cache; this release ties results and the "include prereleases" choice to the same generation, so a stale channel result cannot be written back after switching
 
 ### Fixed
 
@@ -33,6 +33,8 @@ Main changes since 1.5.4: you can now keep several pets at once — launching th
 -   The confirmation for "Add another pet" beyond 4 pets appeared inside the child process, so the main window looked unresponsive; it is now shown by the initiating pet before anything starts
 -   Secondary instances did not inherit launch flags such as `--isolated`, so isolated test runs wrote into the real data directory
 -   Stale instance endpoint files left by abnormal exits made tray and IPC calls wait for timeouts; they are now cleaned up at startup and liveness is verified
+-   On autostart, update or manual restore, already-running slots were launched again, causing duplicate instances and lock errors; restore now drops live slots first, and a failed lock no longer falsely reports "up to 16 pets"
+-   Multi-pet broadcasts are now sent concurrently, so quitting and the tray "Show all / Hide all" no longer wait one by one; tray broadcasts coalesce to the last intent and briefly drain on close, so rapid clicks no longer lose the final action
 
 ## [1.5.4] - 2026-11-26
 

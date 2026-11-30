@@ -47,6 +47,7 @@ function handleInit(st) {
   applyAutoActionSec(set.autoActionSec || 40, false);
   S.ledgerSource = API_SOURCES.includes(set.ledgerSource) ? set.ledgerSource : 'deepseek';
   S.autoUpdate = set.autoUpdate === true;
+  S.includePrerelease = set.includePrerelease === true;
   S.onlyPrimarySound = set.onlyPrimarySound === true;
   S.multiWarnOff = set.multiWarnOff === true;
   if (st.instance && typeof st.instance === 'object') {

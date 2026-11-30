@@ -171,19 +171,61 @@ func (a *App) clipWindowToNothing(h uintptr) {
 	a.regionMu.Unlock()
 }
 
-// showPetWindow 等前端报来第一帧位置后再真正显示。
+// showPetWindow 等前端确认 pet-ready 已合成两帧后再真正显示。
 // Wails 的透明窗口是分层窗口，DWM 合成时并不理会 SetWindowRgn；
 // 过早显示会让 WebView 的黑色底层以工作区大小整体上屏，表现为整屏闪一下。
+func (a *App) suppressFullscreenLocked(h uintptr) {
+	a.mu.Lock()
+	a.fsGeneration++
+	wasFsHidden := a.fsHidden
+	a.hidden = false
+	a.fsHidden = true
+	if !wasFsHidden {
+		a.fsHiddenAt = time.Now()
+	}
+	a.fsDecider.suppress()
+	if !a.shown && !a.quitting && (a.frontendReady || a.showFallbackDone) {
+		a.shown = true
+		a.showPending = false
+	}
+	a.mu.Unlock()
+	if h != 0 {
+		procShowWindow.Call(h, swHide)
+		dropTopmost(h)
+	}
+}
+
+func (a *App) showWindowLocked() {
+	a.mu.Lock()
+	if !a.shown || a.quitting || a.hidden || a.fsHidden || a.hwnd == 0 {
+		a.mu.Unlock()
+		return
+	}
+	h := a.hwnd
+	wa := a.workArea
+	a.mu.Unlock()
+	procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate)
+	procShowWindow.Call(h, swShowNoActivate)
+}
+
 func (a *App) showPetWindow(forced bool) {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
+	a.showPetWindowLocked(forced)
+}
+
+func (a *App) showPetWindowLocked(forced bool) {
 	a.mu.Lock()
 	if a.shown || a.showPending || a.quitting || a.hwnd == 0 || a.hidden {
 		a.mu.Unlock()
 		return
 	}
 	a.showPending = true
+	start := a.showAt
+	frontendReady := a.frontendReady
 	a.mu.Unlock()
 	if !forced {
-		// 首帧上报后再等一帧，确保 WebView 已经把透明画面提交给 DWM
+		// FirstFrameReady 已确认 pet-ready 合成两帧，再留 60ms 给 DWM 提交透明画面
 		time.Sleep(60 * time.Millisecond)
 	}
 	a.mu.Lock()
@@ -192,23 +234,32 @@ func (a *App) showPetWindow(forced bool) {
 		a.mu.Unlock()
 		return
 	}
-	a.shown = true
-	a.showPending = false
-	h := a.hwnd
-	wa := a.workArea
-	start := a.showAt
 	a.mu.Unlock()
-	if a.fullscreenEnabled() && immersiveFullscreenActive() {
-		a.mu.Lock()
+	fullscreen := a.fullscreenEnabled() && immersiveFullscreenActive()
+	a.mu.Lock()
+	if a.shown || a.quitting || a.hidden {
+		a.showPending = false
+		a.mu.Unlock()
+		return
+	}
+	if fullscreen {
+		a.fsGeneration++
+		a.shown = true
+		a.showPending = false
 		a.hidden = false
 		a.fsHidden = true
 		a.fsDecider.suppress()
 		a.mu.Unlock()
 		return
 	}
-	procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate|swpFrameChanged)
-	procShowWindow.Call(h, swShowNoActivate)
-	crashLog("window", fmt.Sprintf("show deferred_ms=%d forced=%v", time.Since(start).Milliseconds(), forced))
+	a.fsGeneration++
+	a.shown = true
+	a.showPending = false
+	a.fsHidden = false
+	a.fsDecider.release()
+	a.mu.Unlock()
+	a.showWindowLocked()
+	crashLog("window", fmt.Sprintf("show deferred_ms=%d forced=%v frontend_ready=%v", time.Since(start).Milliseconds(), forced, frontendReady))
 	a.updateWindowRegion(true)
 }
 
@@ -230,7 +281,9 @@ func (a *App) SetupWindow() {
 	a.workArea = wa
 	a.dpi = float64(dpi) / 96.0
 	if suppress {
+		a.fsGeneration++
 		a.fsHidden = true
+		a.fsHiddenAt = time.Now()
 		a.fsDecider.suppress()
 	}
 	a.mu.Unlock()
@@ -242,16 +295,21 @@ func (a *App) SetupWindow() {
 	a.fixAeroBlur(h)
 	// 先铺满工作区；显示前把 Region 收到 1×1，避免 WebView 出画前整屏黑底闪一下
 	a.clipWindowToNothing(h)
+	a.mu.Lock()
+	a.showAt = time.Now()
+	a.mu.Unlock()
+	time.AfterFunc(2500*time.Millisecond, func() {
+		a.mu.Lock()
+		a.showFallbackDone = true
+		a.mu.Unlock()
+		a.showPetWindow(true)
+	})
 	if suppress {
 		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate|swpFrameChanged)
 		return
 	}
-	// 只定位/铺满，不显示：等前端首帧（ReportPos）后由 showPetWindow 显示
+	// 只定位/铺满，不显示：等前端 FirstFrameReady 或 2.5 秒兜底后由 showPetWindow 显示
 	procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate|swpFrameChanged)
-	a.mu.Lock()
-	a.showAt = time.Now()
-	a.mu.Unlock()
-	time.AfterFunc(2500*time.Millisecond, func() { a.showPetWindow(true) })
 }
 
 // ---------------- 透明窗口的 Aero 模糊修复（Windows 10） ----------------
@@ -386,6 +444,8 @@ func (a *App) setClickThrough(on bool) {
 	if h == 0 {
 		return
 	}
+	a.styleMu.Lock()
+	defer a.styleMu.Unlock()
 	ex := getExStyle(h)
 	if on {
 		if ex&wsExTransparent != 0 {
@@ -411,20 +471,28 @@ func (a *App) applyInteractive() {
 }
 
 func (a *App) applyFocusable(on bool) {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
 	a.mu.Lock()
 	h := a.hwnd
+	allowed := a.shown && !a.hidden && !a.fsHidden && !a.quitting
 	a.mu.Unlock()
 	if h == 0 {
 		return
 	}
+	a.styleMu.Lock()
+	defer a.styleMu.Unlock()
 	ex := getExStyle(h)
 	if on {
 		ex &^= wsExNoActivate
 		ex &^= wsExAppWindow
 		ex |= wsExToolWindow
 		setExStyle(h, ex)
-		procShowWindow.Call(h, swShowNoActivate)
-		procSetForegroundWindow.Call(h)
+		if allowed {
+			if vis, _, _ := procIsWindowVisible.Call(h); vis != 0 {
+				procSetForegroundWindow.Call(h)
+			}
+		}
 	} else {
 		ex |= wsExNoActivate | wsExToolWindow
 		ex &^= wsExAppWindow
@@ -465,14 +533,12 @@ func (a *App) cursorLoop() {
 		a.mu.Lock()
 		changed := !a.hidden && (wa != a.workArea || probeScale != a.dpi)
 		fsHidden := a.fsHidden
+		shown := a.shown
 		if changed {
 			oldWa, oldDpi := a.workArea, a.dpi
 			a.workArea = wa
 			a.dpi = probeScale
 			crashLog("geo-change", fmt.Sprintf("wa %+v->%+v dpi %.2f->%.2f fsHidden=%v", oldWa, wa, oldDpi, probeScale, fsHidden))
-			if !fsHidden {
-				procSetWindowPos.Call(a.hwnd, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate|swpShowWindow)
-			}
 		}
 		px, py, ps, init := a.petX, a.petY, a.petScale, a.petInit
 		panel, drag := a.panelOpen, a.dragging
@@ -482,6 +548,16 @@ func (a *App) cursorLoop() {
 		boxes := append([]RegionBox(nil), a.regionBoxes...)
 		dpiScale := a.dpi
 		a.mu.Unlock()
+		if changed && shown && !fsHidden {
+			a.windowOpMu.Lock()
+			a.mu.Lock()
+			allowed := a.shown && !a.hidden && !a.fsHidden && !a.quitting
+			a.mu.Unlock()
+			if allowed {
+				a.showWindowLocked()
+			}
+			a.windowOpMu.Unlock()
+		}
 		if changed {
 			a.updateWindowRegion(true)
 		}
@@ -535,7 +611,9 @@ func (a *App) cursorLoop() {
 }
 
 func (a *App) hideWindow() {
+	a.windowOpMu.Lock()
 	a.mu.Lock()
+	a.fsGeneration++
 	a.hidden = true
 	a.fsHidden = false
 	a.fsHiddenAt = time.Time{}
@@ -545,6 +623,7 @@ func (a *App) hideWindow() {
 	if h != 0 {
 		procShowWindow.Call(h, swHide)
 	}
+	a.windowOpMu.Unlock()
 	// 藏起来前把攒下的状态落盘，之后可能长时间不再有交互
 	a.flushStateIfDirty()
 	// 藏起来时把内存还给系统（此时不会有渲染压力，回收代价最低）
@@ -552,6 +631,8 @@ func (a *App) hideWindow() {
 }
 
 func (a *App) showInactive() {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
 	a.mu.Lock()
 	h := a.hwnd
 	a.mu.Unlock()
@@ -563,24 +644,29 @@ func (a *App) showInactive() {
 	// hidden 仍为 true，恢复分支按 !hidden 判定就永远不把窗口放回来。
 	// 窗口暂时不可见由 fsHidden（全屏抑制）表达，状态与画面仍是一致的。
 	if a.fullscreenEnabled() && immersiveFullscreenActive() {
-		a.mu.Lock()
-		a.hidden = false
-		a.fsHidden = true
-		a.fsDecider.suppress()
-		a.mu.Unlock()
+		a.suppressFullscreenLocked(h)
 		return
 	}
 	a.mu.Lock()
+	a.fsGeneration++
 	a.hidden = false
 	a.fsHidden = false
 	a.fsHiddenAt = time.Time{}
 	a.fsDecider.release()
+	shown := a.shown
+	ready := a.frontendReady || a.showFallbackDone
+	forced := a.showFallbackDone && !a.frontendReady
 	a.mu.Unlock()
-	ensureTopmost(h)
-	procShowWindow.Call(h, swShowNoActivate)
-	a.fixAeroBlur(h) // Win10：窗口重新显示后确保毛玻璃层没被带回来
-	a.applyInteractive()
-	a.updateWindowRegion(true)
+	if shown {
+		a.showWindowLocked()
+		a.fixAeroBlur(h) // Win10：窗口重新显示后确保毛玻璃层没被带回来
+		a.applyInteractive()
+		a.updateWindowRegion(true)
+		return
+	}
+	if ready {
+		a.showPetWindowLocked(forced)
+	}
 }
 
 func (a *App) windowVisible() bool {

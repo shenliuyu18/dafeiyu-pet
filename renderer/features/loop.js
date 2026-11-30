@@ -65,6 +65,9 @@ function markPetReady() {
   lastTransform = '';
   petEl.style.transform = `translate3d(${P.x.toFixed(1)}px, ${P.y.toFixed(1)}px, 0)`;
   document.body.classList.add('pet-ready');
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (api.firstFrameReady) api.firstFrameReady();
+  }));
 }
 
 function clampInBounds() {

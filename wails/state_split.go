@@ -314,9 +314,22 @@ func (a *App) reloadShared() {
 	a.stateSaveMu.Lock()
 	a.mu.Lock()
 	for k, v := range loaded {
-		if !isRuntimeKey(k) {
-			a.state[k] = v
+		if isRuntimeKey(k) {
+			continue
 		}
+		if k == "fullscreenHide" {
+			if b, ok := v.(bool); ok {
+				a.setFullscreenHideLocked(b)
+			}
+			continue
+		}
+		if k == "includePrerelease" {
+			if b, ok := v.(bool); ok {
+				a.setIncludePrereleaseLocked(b)
+			}
+			continue
+		}
+		a.state[k] = v
 	}
 	a.mu.Unlock()
 	a.lastShared = canonicalState(loaded)

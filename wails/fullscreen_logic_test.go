@@ -9,6 +9,33 @@ const testTick = 500 * time.Millisecond
 
 func drift(t time.Time, d time.Duration) time.Time { return t.Add(d) }
 
+func TestFullscreenHysteresisDecisionsAreNotCommittedUntilExplicit(t *testing.T) {
+	h := newFullscreenHysteresis()
+	t0 := time.Unix(1_700_000_000, 0)
+	h.step(true, t0)
+	if got := h.step(true, drift(t0, testTick)); got != fsDecisionHide {
+		t.Fatalf("two hits should produce a hide decision, got %v", got)
+	}
+	if h.hidden {
+		t.Fatal("hide decision changed state before commit")
+	}
+	h.commitHide(drift(t0, testTick))
+	if !h.hidden {
+		t.Fatal("commitHide did not mark hidden")
+	}
+	h.step(false, drift(t0, 2*testTick))
+	if got := h.step(false, drift(t0, 2*testTick+fullscreenRestoreDelay)); got != fsDecisionRestore {
+		t.Fatalf("stable clear should produce a restore decision, got %v", got)
+	}
+	if !h.hidden {
+		t.Fatal("restore decision changed state before commit")
+	}
+	h.commitRestore(drift(t0, 2*testTick+fullscreenRestoreDelay))
+	if h.hidden {
+		t.Fatal("commitRestore did not clear hidden")
+	}
+}
+
 func TestFullscreenHysteresisHidesAfterTwoHits(t *testing.T) {
 	h := newFullscreenHysteresis()
 	t0 := time.Unix(1_700_000_000, 0)
@@ -19,6 +46,7 @@ func TestFullscreenHysteresisHidesAfterTwoHits(t *testing.T) {
 	if got := h.step(true, drift(t0, testTick)); got != fsDecisionHide {
 		t.Fatalf("two consecutive hits should hide, got %v", got)
 	}
+	h.commitHide(drift(t0, testTick))
 	if got := h.step(true, drift(t0, 2*testTick)); got != fsDecisionNone {
 		t.Fatalf("already hidden should stay quiet, got %v", got)
 	}
@@ -29,6 +57,7 @@ func TestFullscreenHysteresisRestoreNeedsClearTicksAndDelay(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	h.step(true, t0)
 	h.step(true, drift(t0, testTick))
+	h.commitHide(drift(t0, testTick))
 
 	// 第一次 clear：次数满足（clearTicks=1），但稳定时长还没到，不能恢复。
 	if got := h.step(false, drift(t0, 2*testTick)); got != fsDecisionNone {
@@ -45,9 +74,11 @@ func TestFullscreenHysteresisRehideCooldown(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	h.step(true, t0)
 	h.step(true, drift(t0, testTick))
+	h.commitHide(drift(t0, testTick))
 	h.step(false, drift(t0, 2*testTick))
 	h.step(false, drift(t0, 3*testTick+fullscreenRestoreDelay))
 	restoredAt := drift(t0, 3*testTick+fullscreenRestoreDelay)
+	h.commitRestore(restoredAt)
 
 	if got := h.step(true, restoredAt); got != fsDecisionNone {
 		t.Fatalf("cooldown must suppress immediate re-hide, got %v", got)

@@ -27,6 +27,210 @@ func TestSlotMutexNames(t *testing.T) {
 	}
 }
 
+func TestBroadcastToRunsConcurrentlyAndSkipsSelf(t *testing.T) {
+	slots := []int{1, 2, 3, 4}
+	started := make(chan int, len(slots))
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	done := make(chan struct{})
+	go func() {
+		broadcastTo(slots, 1, "quit", func(slot int, cmd string, body []byte) ([]byte, error) {
+			if cmd != "quit" || body != nil {
+				t.Errorf("broadcast argument = (%q, %v), want (quit, nil)", cmd, body)
+			}
+			started <- slot
+			<-release
+			return []byte("ok"), nil
+		})
+		close(done)
+	}()
+	t.Cleanup(func() {
+		releaseAll()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("broadcast goroutine did not exit during cleanup")
+		}
+	})
+
+	want := map[int]bool{2: true, 3: true, 4: true}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for len(want) > 0 {
+		select {
+		case slot := <-started:
+			if !want[slot] {
+				t.Fatalf("unexpected or duplicate broadcast target %d", slot)
+			}
+			delete(want, slot)
+		case <-timer.C:
+			t.Fatalf("broadcast targets did not start concurrently; remaining %v", want)
+		}
+	}
+	releaseAll()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("broadcast did not finish after targets were released")
+	}
+}
+
+func TestTrayBroadcastQueueCoalescesPendingIntentInOrder(t *testing.T) {
+	started := make(chan string, 4)
+	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	var firstMu sync.Mutex
+	first := true
+	q := newTrayBroadcastQueue(func(cmd string) {
+		firstMu.Lock()
+		block := first
+		first = false
+		firstMu.Unlock()
+		started <- cmd
+		if block {
+			<-releaseFirst
+		}
+	})
+	t.Cleanup(func() {
+		release()
+		q.close(2 * time.Second)
+	})
+
+	q.enqueue("show")
+	select {
+	case cmd := <-started:
+		if cmd != "show" {
+			t.Fatalf("first command = %q, want show", cmd)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("first tray broadcast did not start")
+	}
+	q.enqueue("hide")
+	q.enqueue("show")
+	release()
+	if !q.close(2 * time.Second) {
+		t.Fatal("tray broadcast queue did not drain")
+	}
+	if len(started) != 1 {
+		t.Fatalf("queued command count = %d, want 1", len(started))
+	}
+	if cmd := <-started; cmd != "show" {
+		t.Fatalf("last command = %q, want latest intent show", cmd)
+	}
+}
+
+func TestTrayBroadcastQueueCloseDrainsPendingAndRejectsNew(t *testing.T) {
+	started := make(chan string, 4)
+	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	var firstMu sync.Mutex
+	first := true
+	q := newTrayBroadcastQueue(func(cmd string) {
+		firstMu.Lock()
+		block := first
+		first = false
+		firstMu.Unlock()
+		started <- cmd
+		if block {
+			<-releaseFirst
+		}
+	})
+	t.Cleanup(func() {
+		release()
+		q.close(2 * time.Second)
+	})
+
+	q.enqueue("hide")
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first tray broadcast did not start")
+	}
+	q.enqueue("show")
+	closed := make(chan bool, 1)
+	go func() { closed <- q.close(2 * time.Second) }()
+	select {
+	case <-closed:
+		t.Fatal("close returned before the running broadcast finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	select {
+	case ok := <-closed:
+		if !ok {
+			t.Fatal("close did not drain the pending broadcast")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("close did not return after draining")
+	}
+	if cmd := <-started; cmd != "show" {
+		t.Fatalf("drained command = %q, want show", cmd)
+	}
+	q.enqueue("hide")
+	select {
+	case cmd := <-started:
+		t.Fatalf("command %q was accepted after close", cmd)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestTrayBroadcastQueueCloseIsBounded(t *testing.T) {
+	started := make(chan string, 1)
+	release := make(chan struct{})
+	q := newTrayBroadcastQueue(func(cmd string) {
+		started <- cmd
+		<-release
+	})
+	t.Cleanup(func() {
+		close(release)
+		q.close(2 * time.Second)
+	})
+	q.enqueue("show")
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tray broadcast did not start")
+	}
+	if q.close(20 * time.Millisecond) {
+		t.Fatal("close should time out while a broadcast is blocked")
+	}
+}
+
+func TestReloadSharedBumpsFullscreenGenerationOnlyOnChange(t *testing.T) {
+	prevIso := isolatedMode
+	isolatedMode = true
+	t.Cleanup(func() { isolatedMode = prevIso })
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	path := filepath.Join(dir, "dafeiyu-state.json")
+	a := &App{state: defaultState(), statePath: path}
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"fullscreenHide":`+value+`}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("false")
+	a.reloadShared()
+	first := a.fsGeneration
+	if first == 0 {
+		t.Fatal("reloadShared did not invalidate an in-flight fullscreen decision")
+	}
+	write("false")
+	a.reloadShared()
+	if a.fsGeneration != first {
+		t.Fatal("unchanged fullscreenHide reload incremented the generation")
+	}
+	write("true")
+	a.reloadShared()
+	if a.fsGeneration <= first {
+		t.Fatal("changed fullscreenHide reload did not increment the generation")
+	}
+}
+
 func TestStateSplitKeepsRuntimeFieldsOutOfShared(t *testing.T) {
 	st := defaultState()
 	shared := splitSharedState(st)
@@ -52,6 +256,24 @@ func TestRuntimeStatePathUsesSlotNumber(t *testing.T) {
 	want := filepath.Join(filepath.Dir(a.statePath), "instances", "4", "dafeiyu-state.json")
 	if got := a.runtimeStatePath(); got != want {
 		t.Fatalf("runtimeStatePath = %q, want %q", got, want)
+	}
+}
+
+func TestMissingRestoreSlotsSkipsRunning(t *testing.T) {
+	slots := []int{1, 2, 3, 4}
+	alive := func(slot int) bool { return slot == 1 || slot == 3 }
+	got := missingRestoreSlots(slots, alive)
+	if len(got) != 2 || got[0] != 2 || got[1] != 4 {
+		t.Fatalf("missingRestoreSlots = %#v, want [2 4]", got)
+	}
+}
+
+func TestRestoreSlotFailureIsSilent(t *testing.T) {
+	if shouldReportSlotLimit(2) {
+		t.Fatal("preferred-slot restore failure must not show the 16-pet limit dialog")
+	}
+	if !shouldReportSlotLimit(0) {
+		t.Fatal("normal launch slot failure should still report the limit")
 	}
 }
 

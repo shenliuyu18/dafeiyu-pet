@@ -22,7 +22,7 @@ import (
 )
 
 // Version 由 tools/wails-build.js 按 package.json 同步；开发期用测试版号，发布时用正式版号。
-var Version = "1.5.5-beta.1"
+var Version = "1.5.5"
 
 // Variant 由构建脚本用 -ldflags 注入（full / lite）。
 var Variant = "full"
@@ -70,6 +70,8 @@ type App struct {
 	ctx context.Context
 
 	mu          sync.Mutex
+	windowOpMu  sync.Mutex
+	styleMu     sync.Mutex
 	state       map[string]interface{}
 	statePath   string
 	stateDirty  bool
@@ -104,16 +106,19 @@ type App struct {
 	updateBusy   bool
 	autoUpdating bool
 
-	tray         *Tray
-	trayReady    bool
-	trayStarting bool
+	tray          *Tray
+	trayReady     bool
+	trayStarting  bool
+	trayBroadcast *trayBroadcastQueue
 
 	// 多开：运行时状态写在 instances/<slot>/ 下；共享设置仍留在根目录。
-	instancePath string
-	lastShared   map[string]string
-	showAt       time.Time // SetupWindow 完成定位的时刻
-	shown        bool      // 是否已真正显示（等前端首帧后再显示）
-	showPending  bool
+	instancePath     string
+	lastShared       map[string]string
+	showAt           time.Time // SetupWindow 完成定位的时刻
+	shown            bool      // 是否已真正显示（等前端首帧后再显示）
+	showPending      bool
+	frontendReady    bool
+	showFallbackDone bool
 
 	lastSavedPos time.Time
 	quitting     bool
@@ -127,19 +132,21 @@ type App struct {
 
 	bootUsageScheduled bool
 
-	releaseETag    string
-	releaseLastMod string
-	releaseRaw     map[string]interface{}
+	releaseETag      string
+	releaseLastMod   string
+	releaseRaw       map[string]interface{}
+	updateGeneration uint64
 
-	fsHidden   bool
-	fsHiddenAt time.Time                // 进入全屏隐藏的时刻，用于排查“消失 N 秒”的实际来源
-	cloakAt    time.Time                // DWM 把窗口标成 cloaked 的时刻（可见却不出画时定位用）
-	zHealAt    time.Time                // 上次因 z-order 被 shell 压住而重新置顶的时刻（限频）
-	fsDecider  fullscreenHysteresis     // 隐藏/恢复的滞回状态机
-	fsLog      []map[string]interface{} // 最近的全屏判定记录（issue #2 诊断）
-	fsLast     bool                     // 上次记录的 active 值，用于只记录变化
-	fsHasLast  bool
-	fsTopAt    time.Time // 上次补置顶的时间：全屏轮询 500ms 一次，没必要每次都查窗口样式
+	fsHidden     bool
+	fsHiddenAt   time.Time                // 进入全屏隐藏的时刻，用于排查“消失 N 秒”的实际来源
+	fsGeneration uint64                   // 全屏抑制/恢复代次，丢弃过期决定
+	cloakAt      time.Time                // DWM 把窗口标成 cloaked 的时刻（可见却不出画时定位用）
+	zHealAt      time.Time                // 上次因 z-order 被 shell 压住而重新置顶的时刻（限频）
+	fsDecider    fullscreenHysteresis     // 隐藏/恢复的滞回状态机
+	fsLog        []map[string]interface{} // 最近的全屏判定记录（issue #2 诊断）
+	fsLast       bool                     // 上次记录的 active 值，用于只记录变化
+	fsHasLast    bool
+	fsTopAt      time.Time // 上次补置顶的时间：全屏轮询 500ms 一次，没必要每次都查窗口样式
 
 	ledgerOK map[string]int64 // 各平台上次成功查询的时间（毫秒），失败时保留
 
@@ -187,7 +194,9 @@ func main() {
 	}
 	if !acquireInstanceSlot(preferred) {
 		activateLeader()
-		infoBox(t3("最多只能同时养 16 只桌宠。", "At most 16 pets can run at once.", "同時に飼えるのは最大16匹です。"))
+		if shouldReportSlotLimit(preferred) {
+			infoBox(t3("最多只能同时养 16 只桌宠。", "At most 16 pets can run at once.", "同時に飼えるのは最大16匹です。"))
+		}
 		return
 	}
 	instanceIsLeader = leaderSlot() == instanceSlot
@@ -371,6 +380,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 		a.state["pos"] = map[string]interface{}{"x": int(a.petX), "y": int(a.petY)}
 	}
 	a.mu.Unlock()
+	a.closeTrayBroadcast()
 	a.saveStateNow()
 	// 只有真正进入关闭流程后才注销端点：Quit 万一被卡住，托盘仍然叫得动这只。
 	removeEndpoint(instanceSlot)
@@ -415,6 +425,18 @@ func (a *App) Ready() map[string]interface{} {
 	a.emit("init", st)
 	a.trayRefresh()
 	return st
+}
+
+func (a *App) FirstFrameReady() {
+	a.mu.Lock()
+	if a.frontendReady {
+		a.mu.Unlock()
+		return
+	}
+	a.frontendReady = true
+	a.mu.Unlock()
+	crashLog("window", fmt.Sprintf("frontend-ready slot=%d", instanceSlot))
+	a.showPetWindow(false)
 }
 
 // ---------------- 基础工具 ----------------
@@ -589,11 +611,14 @@ func (a *App) ReportPos(x, y, s float64, boxesJSON string, force bool) {
 	// 气泡显示 / 改尺寸等几何突变会带 force，必须绕过节流当场生效，
 	// 否则 SetWindowRgn 落后两三帧，首次亮出的气泡上半截会被旧 Region 裁掉。
 	a.updateWindowRegion(force)
-	a.showPetWindow(false)
 }
 
 func (a *App) SetPanel(open bool) {
+	a.windowOpMu.Lock()
 	a.mu.Lock()
+	if a.panelOpen != open {
+		a.fsGeneration++
+	}
 	a.panelOpen = open
 	if open {
 		a.panelHold = time.Time{}
@@ -602,6 +627,7 @@ func (a *App) SetPanel(open bool) {
 		a.panelHold = time.Now().Add(260 * time.Millisecond)
 	}
 	a.mu.Unlock()
+	a.windowOpMu.Unlock()
 	a.applyInteractive()
 	a.updateWindowRegion(true)
 }
@@ -622,9 +648,14 @@ func (a *App) HoldRegion(ms int) {
 }
 
 func (a *App) SetDragging(on bool) {
+	a.windowOpMu.Lock()
 	a.mu.Lock()
+	if a.dragging != on {
+		a.fsGeneration++
+	}
 	a.dragging = on
 	a.mu.Unlock()
+	a.windowOpMu.Unlock()
 	a.applyInteractive()
 	a.updateWindowRegion(true)
 }
@@ -645,6 +676,26 @@ func (a *App) UpdateStats(satiety, mood float64) {
 	a.state["mood"] = clampF(mood, 0, 100)
 	a.stateDirty = true
 	a.mu.Unlock()
+}
+
+func (a *App) setFullscreenHideLocked(on bool) {
+	if boolv(a.state["fullscreenHide"], true) != on {
+		a.fsGeneration++
+	}
+	a.state["fullscreenHide"] = on
+}
+
+func (a *App) setIncludePrereleaseLocked(on bool) {
+	if boolv(a.state["includePrerelease"], false) == on {
+		return
+	}
+	a.state["includePrerelease"] = on
+	a.updateGeneration++
+	a.lastUpdate = nil
+	a.lastUpdateAt = time.Time{}
+	a.releaseETag = ""
+	a.releaseLastMod = ""
+	a.releaseRaw = nil
 }
 
 func (a *App) SaveSettings(raw string) {
@@ -703,7 +754,7 @@ func (a *App) SaveSettings(raw string) {
 	}
 	if v, ok := apply("fullscreenHide"); ok {
 		if b, ok := v.(bool); ok {
-			a.state["fullscreenHide"] = b
+			a.setFullscreenHideLocked(b)
 		}
 	}
 	if v, ok := apply("memeOrder"); ok {
@@ -741,6 +792,11 @@ func (a *App) SaveSettings(raw string) {
 	if v, ok := apply("autoUpdate"); ok {
 		if b, ok := v.(bool); ok {
 			a.state["autoUpdate"] = b
+		}
+	}
+	if v, ok := apply("includePrerelease"); ok {
+		if b, ok := v.(bool); ok {
+			a.setIncludePrereleaseLocked(b)
 		}
 	}
 	if v, ok := apply("onlyPrimarySound"); ok {

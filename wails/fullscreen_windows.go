@@ -99,13 +99,27 @@ func (a *App) fullscreenLoop() {
 	}
 }
 
-func (a *App) pollFullscreen() {
+func (a *App) canCommitFullscreenHideLocked(generation uint64) bool {
+	return generation == a.fsGeneration && !a.panelOpen && !a.dragging && !a.hidden && !a.fsHidden && !a.quitting
+}
+
+func (a *App) fullscreenPauseAllowedLocked() bool {
+	return (a.panelOpen || a.dragging) && !a.fsHidden
+}
+
+func (a *App) fullscreenPollReady() bool {
 	a.mu.Lock()
-	ready := !a.quitting && a.hwnd != 0 && a.petInit
-	a.mu.Unlock()
-	if !ready {
+	defer a.mu.Unlock()
+	return !a.quitting && a.hwnd != 0 && (a.petInit || a.fsHidden)
+}
+
+func (a *App) pollFullscreen() {
+	if !a.fullscreenPollReady() {
 		return
 	}
+	a.mu.Lock()
+	generation := a.fsGeneration
+	a.mu.Unlock()
 
 	enabled := a.fullscreenEnabled()
 	var probe fullscreenProbe
@@ -115,17 +129,27 @@ func (a *App) pollFullscreen() {
 	now := time.Now()
 
 	a.mu.Lock()
-	if a.quitting || a.hwnd == 0 {
+	if a.quitting || a.hwnd == 0 || generation != a.fsGeneration {
 		a.mu.Unlock()
 		return
 	}
 	h := a.hwnd
 	if !enabled {
 		wasFsHidden := a.fsHidden
+		hidden := a.hidden
+		if wasFsHidden && !hidden {
+			a.mu.Unlock()
+			// 关掉避让时如果正处于「被全屏藏起来」的状态，要立刻把窗口放回来，
+			// 否则设置里关掉开关后桌宠会一直不出现
+			a.restoreAfterFullscreenIfCurrent(h, generation)
+			return
+		}
+		if wasFsHidden || a.fsDecider.hidden {
+			a.fsGeneration++
+		}
 		a.fsDecider.release()
 		a.fsHidden = false
 		a.fsHiddenAt = time.Time{}
-		hidden := a.hidden
 		if wasFsHidden || a.fsHasLast {
 			a.appendFSLocked(fsLogEntry(now, probe, fsDecisionNone, "disabled", hidden, false))
 		}
@@ -135,12 +159,6 @@ func (a *App) pollFullscreen() {
 			top = true
 		}
 		a.mu.Unlock()
-		// 关掉避让时如果正处于「被全屏藏起来」的状态，要立刻把窗口放回来，
-		// 否则设置里关掉开关后桌宠会一直不出现
-		if wasFsHidden && !hidden {
-			a.restoreAfterFullscreen(h)
-			return
-		}
 		if top {
 			ensureTopmost(h)
 		}
@@ -148,7 +166,7 @@ func (a *App) pollFullscreen() {
 	}
 
 	// 面板打开 / 拖拽中：用户正在操作，任何全屏判定都先放一边，避免面板被一起藏掉
-	if a.panelOpen || a.dragging {
+	if a.fullscreenPauseAllowedLocked() {
 		a.fsDecider.pause()
 		a.mu.Unlock()
 		return
@@ -163,16 +181,24 @@ func (a *App) pollFullscreen() {
 			// 桌面或 shell，第一次采样拿到的还是旧的“铺满屏幕”窗口。若复核后不再确认
 			// 全屏，就放弃这次隐藏（避免“藏 2 秒又回来”的抖动）。
 			if !probeConclusiveFullscreen() {
+				a.windowOpMu.Lock()
 				a.mu.Lock()
-				a.fsDecider.release()
+				if generation == a.fsGeneration && !a.hidden && !a.fsHidden && !a.quitting {
+					a.fsDecider.release()
+				}
 				a.mu.Unlock()
+				a.windowOpMu.Unlock()
 				return
 			}
+			a.windowOpMu.Lock()
 			a.mu.Lock()
-			if a.hidden || a.fsHidden {
+			if !a.canCommitFullscreenHideLocked(generation) {
 				a.mu.Unlock()
+				a.windowOpMu.Unlock()
 				return
 			}
+			a.fsGeneration++
+			a.fsDecider.commitHide(now)
 			a.fsHidden = true
 			a.fsHiddenAt = time.Now()
 			a.appendFSLocked(fsLogEntry(now, probe, action, "", a.hidden, a.fsHidden))
@@ -182,22 +208,21 @@ func (a *App) pollFullscreen() {
 			// 全屏期间把窗口从置顶层摘掉：个别全屏程序（独占渲染/游戏）会因为上方常驻的
 			// topmost 窗口而拿不到前台焦点。恢复时会重新置顶。
 			dropTopmost(h)
+			a.windowOpMu.Unlock()
 			return
 		}
 	case fsDecisionRestore:
-		a.fsHidden = false
 		show := !a.hidden
 		sinceHide := time.Duration(0)
 		if !a.fsHiddenAt.IsZero() {
 			sinceHide = time.Since(a.fsHiddenAt)
-			a.fsHiddenAt = time.Time{}
 		}
 		a.appendFSLocked(fsLogEntry(now, probe, action, "", a.hidden, a.fsHidden))
 		a.mu.Unlock()
 		// 记录实际被藏时长：用户反馈的“消失约 N 秒”可以直接从这里核对是不是本路径造成的
 		crashLog("fs-restore", fmt.Sprintf("hidden_for=%s signal=%s class=%s", sinceHide.Round(10*time.Millisecond), probe.signal, probe.class))
 		if show {
-			a.restoreAfterFullscreen(h)
+			a.restoreAfterFullscreenIfCurrent(h, generation)
 		}
 		return
 	}
@@ -303,20 +328,52 @@ func (a *App) FullscreenDiagnostics() map[string]interface{} {
 }
 
 func (a *App) restoreAfterFullscreen(h uintptr) {
+	a.restoreAfterFullscreenIfCurrent(h, 0)
+}
+
+func (a *App) restoreAfterFullscreenIfCurrent(h uintptr, generation uint64) {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
+	a.mu.Lock()
+	if generation != 0 && generation != a.fsGeneration {
+		a.mu.Unlock()
+		return
+	}
+	if !a.shown || a.quitting || a.hidden || !a.fsHidden {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	if a.fullscreenEnabled() && immersiveFullscreenActive() {
+		a.mu.Lock()
+		if generation == 0 || generation == a.fsGeneration {
+			a.fsDecider.suppress()
+		}
+		a.mu.Unlock()
+		return
+	}
 	wa := getWorkArea()
 	dpi := getDPI(h)
 	if dpi <= 0 {
 		dpi = 96
 	}
 	a.mu.Lock()
+	if generation != 0 && generation != a.fsGeneration {
+		a.mu.Unlock()
+		return
+	}
+	if !a.shown || a.quitting || a.hidden || !a.fsHidden {
+		a.mu.Unlock()
+		return
+	}
+	a.fsGeneration++
 	a.workArea = wa
 	a.dpi = float64(dpi) / 96.0
+	a.fsHidden = false
+	a.fsHiddenAt = time.Time{}
+	a.fsDecider.commitRestore(time.Now())
 	a.mu.Unlock()
-	procSetWindowPos.Call(h, hwndTopmost,
-		uintptr(wa.Left), uintptr(wa.Top),
-		uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top),
-		swpNoActivate|swpShowWindow|swpFrameChanged)
-	procShowWindow.Call(h, swShowNoActivate)
+	a.showWindowLocked()
 	a.fixAeroBlur(h) // Win10：全屏避让回来后再清一次毛玻璃层
 	a.updateWindowRegion(true)
 }
@@ -338,7 +395,7 @@ func raiseTopmost(h uintptr) {
 	if h == 0 {
 		return
 	}
-	procSetWindowPos.Call(h, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
+	procSetWindowPos.Call(h, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 }
 
 // dropTopmost 把窗口移出 topmost 层（放到 HWND_NOTOPMOST），让全屏程序能拿到前台。
@@ -429,12 +486,14 @@ func probeConclusiveFullscreen() bool {
 // 这里每轮（500ms）核对：隐藏时不动；否则窗口矩形必须等于工作区、且窗口可见。
 // 不符就立刻纠正并写日志，便于定位是哪一步把窗口弄坏的。
 func (a *App) selfHealWindow() {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
 	a.mu.Lock()
 	h := a.hwnd
-	hidden, fsHidden, quitting := a.hidden, a.fsHidden, a.quitting
+	hidden, fsHidden, quitting, shown := a.hidden, a.fsHidden, a.quitting, a.shown
 	wa := a.workArea
 	a.mu.Unlock()
-	if h == 0 || quitting || hidden || fsHidden {
+	if h == 0 || quitting || hidden || fsHidden || !shown {
 		return
 	}
 	var wr RECT
@@ -469,7 +528,7 @@ func (a *App) selfHealWindow() {
 	if off || vis == 0 {
 		crashLog("self-heal", fmt.Sprintf("rect=%d,%d,%d,%d want=%d,%d,%d,%d visible=%v",
 			wr.Left, wr.Top, wr.Right, wr.Bottom, wa.Left, wa.Top, wa.Right, wa.Bottom, vis != 0))
-		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wantW), uintptr(wantH), swpNoActivate|swpShowWindow)
+		a.showWindowLocked()
 		a.updateWindowRegion(true)
 		return
 	}

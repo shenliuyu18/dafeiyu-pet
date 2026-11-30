@@ -88,3 +88,50 @@ test('全局只有一个 500ms 自动动作心跳且到期只表演一次', () =
   heartbeats[0].callback();
   assert.deepEqual(actions, [['自动动作']], '未到间隔时重复表演');
 });
+
+function loadLoopRuntime() {
+  const raf = [];
+  const readyCalls = [];
+  const classes = new Set();
+  const petEl = { style: {} };
+  const ctx = {
+    console,
+    document: {
+      getElementById: () => ({ style: {} }),
+      body: { classList: { contains: (name) => classes.has(name), add: (name) => classes.add(name) } },
+    },
+    window: {},
+    S: { instance: { slot: 1 } },
+    P: { x: 12, y: 34 },
+    petRevealTimer: 0,
+    lastTransform: 'old',
+    petEl,
+    api: { firstFrameReady: () => readyCalls.push(1) },
+    requestAnimationFrame: (callback) => raf.push(callback),
+    clearTimeout: () => {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readRenderer('features/loop.js'), ctx);
+  return { ctx, raf, readyCalls, classes, petEl };
+}
+
+test('pet-ready 后等两帧再通知主进程，且重复调用只通知一次', () => {
+  const runtime = loadLoopRuntime();
+  vm.runInContext('markPetReady()', runtime.ctx);
+
+  assert.equal(runtime.classes.has('pet-ready'), true);
+  assert.equal(runtime.petEl.style.transform, 'translate3d(12.0px, 34.0px, 0)');
+  assert.equal(runtime.readyCalls.length, 0, '首帧通知不能同步发出');
+  assert.equal(runtime.raf.length, 1);
+
+  runtime.raf.shift()(0);
+  assert.equal(runtime.readyCalls.length, 0, '第一帧后仍应等待合成');
+  assert.equal(runtime.raf.length, 1);
+
+  runtime.raf.shift()(0);
+  assert.equal(runtime.readyCalls.length, 1, '第二帧后应通知主进程');
+
+  vm.runInContext('markPetReady()', runtime.ctx);
+  assert.equal(runtime.raf.length, 0);
+  assert.equal(runtime.readyCalls.length, 1, '重复 markPetReady 不能重复通知');
+});

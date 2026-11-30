@@ -188,9 +188,9 @@ func (a *App) resumeHealthCheck() {
 		return
 	}
 	a.mu.Lock()
-	h, hidden, fsHidden, quitting, petInit := a.hwnd, a.hidden, a.fsHidden, a.quitting, a.petInit
+	h, hidden, fsHidden, quitting, petInit, shown := a.hwnd, a.hidden, a.fsHidden, a.quitting, a.petInit, a.shown
 	a.mu.Unlock()
-	if quitting || hidden || fsHidden || h == 0 || !petInit {
+	if quitting || hidden || fsHidden || h == 0 || !petInit || !shown {
 		return
 	}
 	if ok, _, _ := procIsWindow.Call(h); ok == 0 {
@@ -239,10 +239,14 @@ func (a *App) resumeHealthCheck() {
 	a.powerAckAt = time.Time{}
 	a.mu.Unlock()
 
-	procSetWindowPos.Call(h, hwndTopmost,
-		uintptr(wa.Left), uintptr(wa.Top),
-		uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top),
-		swpNoActivate|swpShowWindow)
+	a.windowOpMu.Lock()
+	a.mu.Lock()
+	allowed := a.shown && !a.hidden && !a.fsHidden && !a.quitting
+	a.mu.Unlock()
+	if allowed {
+		a.showWindowLocked()
+	}
+	a.windowOpMu.Unlock()
 	a.updateWindowRegion(true)
 
 	started := time.Now()

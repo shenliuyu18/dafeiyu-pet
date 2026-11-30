@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -260,14 +261,23 @@ func callInstance(slot int, cmd string, body []byte) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
-func broadcast(cmd string) {
-	self := instanceSlot
-	for _, s := range aliveSlots() {
-		if s == self {
+func broadcastTo(slots []int, self int, cmd string, call func(int, string, []byte) ([]byte, error)) {
+	var wg sync.WaitGroup
+	for _, slot := range slots {
+		if slot == self {
 			continue
 		}
-		_, _ = callInstance(s, cmd, nil)
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			_, _ = call(slot, cmd, nil)
+		}(slot)
 	}
+	wg.Wait()
+}
+
+func broadcast(cmd string) {
+	broadcastTo(aliveSlots(), instanceSlot, cmd, callInstance)
 }
 
 func startInstanceIPC(a *App) {
@@ -418,11 +428,29 @@ func instanceLaunchArgs(extra ...string) []string {
 	return args
 }
 
+func missingRestoreSlots(slots []int, alive func(int) bool) []int {
+	out := make([]int, 0, len(slots))
+	for _, slot := range slots {
+		if !alive(slot) {
+			out = append(out, slot)
+		}
+	}
+	return out
+}
+
+func shouldReportSlotLimit(preferred int) bool {
+	return preferred == 0
+}
+
 // runRestoreSession 由计划任务或更新后的启动器调用：按上次会话拉起每组槽位，本身不建窗口。
 func runRestoreSession() {
 	slots := readRestoreSlots()
 	if len(slots) == 0 {
 		slots = []int{1}
+	}
+	slots = missingRestoreSlots(slots, slotAlive)
+	if len(slots) == 0 {
+		return
 	}
 	exe, err := os.Executable()
 	if err != nil {

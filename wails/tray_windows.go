@@ -114,6 +114,96 @@ type Tray struct {
 	icon uintptr
 }
 
+const trayBroadcastDrainTimeout = 3500 * time.Millisecond
+
+type trayBroadcastQueue struct {
+	mu      sync.Mutex
+	pending string
+	running bool
+	closed  bool
+	wg      sync.WaitGroup
+	send    func(string)
+}
+
+func newTrayBroadcastQueue(send func(string)) *trayBroadcastQueue {
+	return &trayBroadcastQueue{send: send}
+}
+
+func (q *trayBroadcastQueue) enqueue(cmd string) {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.pending = cmd
+	if q.running {
+		q.mu.Unlock()
+		return
+	}
+	q.running = true
+	q.wg.Add(1)
+	q.mu.Unlock()
+	go q.run()
+}
+
+func (q *trayBroadcastQueue) run() {
+	defer q.wg.Done()
+	for {
+		q.mu.Lock()
+		cmd := q.pending
+		q.pending = ""
+		if cmd == "" {
+			q.running = false
+			q.mu.Unlock()
+			return
+		}
+		q.mu.Unlock()
+		q.send(cmd)
+	}
+}
+
+func (q *trayBroadcastQueue) close(timeout time.Duration) bool {
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		q.wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func (a *App) queueTrayBroadcast(cmd string) {
+	a.mu.Lock()
+	if a.quitting {
+		a.mu.Unlock()
+		return
+	}
+	if a.trayBroadcast == nil {
+		a.trayBroadcast = newTrayBroadcastQueue(broadcast)
+	}
+	q := a.trayBroadcast
+	a.mu.Unlock()
+	q.enqueue(cmd)
+}
+
+func (a *App) closeTrayBroadcast() {
+	a.mu.Lock()
+	q := a.trayBroadcast
+	a.mu.Unlock()
+	if q != nil && !q.close(trayBroadcastDrainTimeout) {
+		crashLog("tray-broadcast", "drain timeout")
+	}
+}
+
 func utf16Copy(dst []uint16, s string) {
 	u, _ := syscall.UTF16FromString(s)
 	if len(u) > len(dst) {
@@ -427,21 +517,11 @@ func (t *Tray) showMenu() {
 			infoBox(strv(r["error"], ""))
 		}
 	case 21:
-		for _, s := range aliveSlots() {
-			if s == instanceSlot {
-				a.showInactive()
-			} else {
-				_, _ = callInstance(s, "show", nil)
-			}
-		}
+		a.showInactive()
+		a.queueTrayBroadcast("show")
 	case 22:
-		for _, s := range aliveSlots() {
-			if s == instanceSlot {
-				a.hideWindow()
-			} else {
-				_, _ = callInstance(s, "hide", nil)
-			}
-		}
+		a.hideWindow()
+		a.queueTrayBroadcast("hide")
 	case 23:
 		a.QuitAll()
 	default:

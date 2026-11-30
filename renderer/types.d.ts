@@ -97,6 +97,7 @@ export interface InitPayload {
 export interface PetApi {
   platform: 'wails';
   ready(): void;
+  firstFrameReady(): Promise<void>;
   reportPos(pos: { x: number; y: number; s: number; force?: boolean; bubble?: boolean }): Promise<void> | void;
   logFrontend(level: 'error' | 'warn' | 'info', msg: string): Promise<void>;
   setPanel(open: boolean): Promise<void>;

@@ -33,12 +33,12 @@ Go to [Releases](https://github.com/shenliuyu18/dafeiyu-pet/releases) to downloa
 
 | Version | File | Size | Notes |
 | --- | --- | --- | --- |
-| Full | `dafeiyu-pet-1.5.5-beta.1-setup.exe` | 96.7 MiB | High-quality built-in assets; downloadable character packs use 640×360 CRF 32 |
-| Lite | `dafeiyu-pet-lite-1.5.5-beta.1-setup.exe` | 42.7 MiB | Built-in assets compressed; downloadable character packs automatically use 480×270 |
+| Full | `dafeiyu-pet-1.5.5-setup.exe` | 96.7 MiB | High-quality built-in assets; downloadable character packs use 640×360 CRF 32 |
+| Lite | `dafeiyu-pet-lite-1.5.5-setup.exe` | 42.7 MiB | Built-in assets compressed; downloadable character packs automatically use 480×270 |
 
 Backup download: [Lanzou Cloud drive](https://wwaql.lanzouu.com/b01i5xmkri) (password **5meo**, synced manually by the author).
 
-> **Current pre-release: 1.5.5-beta.1** (2026-11-28). The stable release is still 1.5.4. This build is a test release for multiple pets and stability: Multiple pets: launching the app again adds another one, with character, position and Pomodoro per pet and language, ledger and other settings shared. A single tray icon remains and is handed over automatically, and the previous pet count is restored after startup and updates.
+> **Current version: 1.5.5** (2026-11-30). Launching the app again adds another pet: character, position and Pomodoro are per pet, while language, ledger and other settings are shared. A single tray icon remains and is handed over automatically, and the previous pet count is restored after startup and updates. This release adds an optional "check for prerelease updates" switch (off by default) and fixes the full-screen black flash when adding a pet plus concurrency issues in multi-pet quit and restore.
 
 ### Full or Lite?
 
@@ -281,7 +281,7 @@ If you want to share them with others, just package them with the character pack
 
 See [CHANGELOG.en.md](CHANGELOG.en.md).
 
-- v1.5.5-beta.1: multiple pets (up to 16, a single tray icon, session restore) with per-pet character and Pomodoro and shared settings.
+- v1.5.5: multiple pets (up to 16, a single tray icon, session restore) with per-pet character and Pomodoro and shared settings; an optional prerelease update channel; fixes for the full-screen black flash when adding a pet and multi-pet quit/restore concurrency.
 - v1.5.4: power-saving mode, font weight, action search and grouping, character packs 1.0.1, fixes for the pet disappearing and click-through, complete trilingual coverage.
 - v1.5.3: ledger diagnostics, update signature verification, fullscreen debouncing/diagnostics, diagnostic bundle export, focus statistics, state schema v2, frontend logic split and performance improvements.
 - v1.5.2: selectable fonts with custom import, logon scheduled task autostart with status display; fixed the first-frame flash in the top-left corner and blurry bubbles when scaled down.

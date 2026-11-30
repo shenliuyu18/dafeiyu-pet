@@ -314,6 +314,10 @@
   window.pet = {
     platform: 'wails',
     ready: () => whenReady(() => invoke('Ready')),
+    firstFrameReady: () => {
+      if (!runtimeReady) return Promise.resolve();
+      return invoke('FirstFrameReady').catch(() => {});
+    },
     reportPos: (pos) => {
       if (!runtimeReady || !pos || !window.__petPosReady) return Promise.resolve();
       const boxes = typeof window.__petHitBoxes === 'function' ? window.__petHitBoxes(!!pos.bubble) : [];

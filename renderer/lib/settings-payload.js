@@ -32,6 +32,7 @@
       autoActionSec: S.autoActionSec,
       ledgerSource: S.ledgerSource,
       autoUpdate: S.autoUpdate,
+      includePrerelease: S.includePrerelease,
       onlyPrimarySound: S.onlyPrimarySound,
       multiWarnOff: S.multiWarnOff,
       customQuips: S.customQuips,

@@ -50,7 +50,10 @@ const add = (p) => { if (p && fs.existsSync(p) && !pathParts.includes(p)) pathPa
 // 尊重外部传入的 GOPATH（CI 上由 setup-go 设置），否则沿用用户级安装目录
 const gopath = process.env.GOPATH || path.join(process.env.LOCALAPPDATA || os.homedir(), 'gopath');
 add(path.join(gopath, 'bin'));
-add(path.join(process.env.LOCALAPPDATA || '', 'go-toolchain', 'go', 'bin'));
+// 只在 PATH 里没有 go 时才补用户级工具链：避免旧的本地工具链（如 go1.25）
+// 覆盖系统里更新的 Go，导致 go.mod 的 go 指令无法满足。
+const pathHasGo = pathParts.some((p) => fs.existsSync(path.join(p, process.platform === 'win32' ? 'go.exe' : 'go')));
+if (!pathHasGo) add(path.join(process.env.LOCALAPPDATA || '', 'go-toolchain', 'go', 'bin'));
 add(path.join(process.env.LOCALAPPDATA || '', 'gopath', 'bin'));
 add('C:\\Program Files (x86)\\NSIS');
 // 不把本机源码/工具链绝对路径写进 exe；同时避免嵌入本机 VCS 信息
@@ -66,6 +69,9 @@ const env = {
   GOPROXY: process.env.GOPROXY || 'https://goproxy.cn,direct',
   GOSUMDB: process.env.GOSUMDB || 'off',
   GOFLAGS: goFlags.join(' '),
+  // 本机 go 版本通常不低于 go.mod 的 go 指令；禁止自动下载工具链，
+  // 避免 GOSUMDB=off 与工具链校验冲突导致构建失败（依赖升级抬高了 go 指令时会触发）。
+  GOTOOLCHAIN: process.env.GOTOOLCHAIN || 'local',
   // 素材脚本要打印中文文件名；CI 的 Python 默认 cp1252 会直接 UnicodeEncodeError
   PYTHONIOENCODING: 'utf-8',
   PYTHONUTF8: '1',

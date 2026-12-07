@@ -1,0 +1,41 @@
+package main
+
+import "testing"
+
+func TestMonikerOfStableAndPrimary(t *testing.T) {
+	primary := monitorInfo{DwFlags: monitorinfofPrimary, RcWork: RECT{Left: 0, Top: 0, Right: 1920, Bottom: 1040}}
+	if got := monikerOf(primary, 0); got != "primary" {
+		t.Fatalf("primary moniker = %q", got)
+	}
+	secondary := monitorInfo{RcWork: RECT{Left: 1920, Top: 0, Right: 3840, Bottom: 1040}}
+	if got := monikerOf(secondary, 1); got != "m1920_0" {
+		t.Fatalf("secondary moniker = %q", got)
+	}
+	// 负坐标（主屏左侧的副屏）也要能稳定区分
+	left := monitorInfo{RcWork: RECT{Left: -1280, Top: -200, Right: 0, Bottom: 800}}
+	if got := monikerOf(left, 2); got != "m-1280_-200" {
+		t.Fatalf("left moniker = %q", got)
+	}
+}
+
+func TestItoa(t *testing.T) {
+	cases := map[int]string{0: "0", 7: "7", -5: "-5", 1920: "1920", -1280: "-1280"}
+	for in, want := range cases {
+		if got := itoa(in); got != want {
+			t.Fatalf("itoa(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSelectedWorkAreaFallsBackToPrimaryWhenUnknown(t *testing.T) {
+	prevIso := isolatedMode
+	isolatedMode = true
+	t.Cleanup(func() { isolatedMode = prevIso })
+	t.Setenv("APPDATA", t.TempDir())
+
+	a := &App{state: map[string]interface{}{"monitor": "does-not-exist"}}
+	wa := a.selectedWorkArea()
+	if wa.Right <= wa.Left || wa.Bottom <= wa.Top {
+		t.Fatalf("fallback work area invalid: %+v", wa)
+	}
+}

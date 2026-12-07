@@ -35,6 +35,7 @@ const S = {
   pomoAnimSec: 5,
   onlyPrimarySound: false,
   multiWarnOff: false,
+  lowPower: false,
   instance: { slot: 1, leader: true, count: 1, max: 16 },
   dragging: false,
   hover: false,

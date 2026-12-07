@@ -401,6 +401,22 @@ func parseContentRangeTotal(v string) int64 {
 // - 网络中断时保留 .part，下次同一版本重试会带 Range 续传；
 // - 服务端不支持 Range（回 200）时自动回退整包；
 // - 校验失败由调用方删除 .part，避免坏包被反复续传。
+// downloadWithFallback 先用主地址下载；网络失败且存在直链备选时清掉半包再直链重试一次。
+// gh-proxy 一类加速代理挂掉时，不回落直链就等于静默关闭了自动更新。
+func downloadWithFallback(url, fallback, dest, part string, onProgress func(received, total int64)) error {
+	err := downloadTo(url, dest, part, onProgress)
+	if err == nil || fallback == "" || fallback == url {
+		return err
+	}
+	if updateErrorCode(err) != "NETWORK" {
+		return err
+	}
+	// 主地址失败留下的半包可能来自另一条链路，续传会把两边数据拼坏，先清掉
+	_ = os.Remove(part)
+	crashLog("update", "primary download failed, retrying direct: "+err.Error())
+	return downloadTo(fallback, dest, part, onProgress)
+}
+
 func downloadTo(url, dest, part string, onProgress func(received, total int64)) error {
 	if part == "" {
 		part = dest + ".part"
@@ -544,13 +560,14 @@ func (a *App) DownloadUpdate(mode string) map[string]interface{} {
 	name := strv(info["assetName"], defaultUpdateAssetName())
 	dest := uniqueDownloadPath(dir, name)
 	part := filepath.Join(dir, updatePartName(name))
-	url := strv(info["url"], "")
+	direct := strv(info["url"], "")
+	url := direct
 	if mode == "accel" {
-		url = strv(info["proxyUrl"], url)
+		url = strv(info["proxyUrl"], direct)
 	}
 	go func() {
 		defer a.endUpdate(false)
-		err := downloadTo(url, dest, part, func(rec, total int64) {
+		err := downloadWithFallback(url, direct, dest, part, func(rec, total int64) {
 			pct := 0
 			if total > 0 {
 				pct = int(minF(99, float64(rec)/float64(total)*100))
@@ -571,15 +588,17 @@ func (a *App) DownloadUpdate(mode string) map[string]interface{} {
 			a.emit("update-done", map[string]interface{}{"ok": false, "code": code, "error": err.Error()})
 			return
 		}
-		broadcast("quit")
-		time.Sleep(400 * time.Millisecond)
+		// 先起安装器，成功后再广播退出：安装器起不来时其它宠物还在，用户不会只剩空桌面
+		snapshotRestoreForRestart()
 		if !a.spawnInteractiveUpdate(dest) {
 			_ = os.Remove(dest)
 			_ = os.Remove(part)
 			crashLog("update", "LAUNCH: 无法打开安装程序")
 			a.emit("update-done", map[string]interface{}{"ok": false, "code": "LAUNCH", "error": t3("无法打开安装程序", "Could not start the installer", "インストーラーを起動できません")})
+			clearRestartSnapshot()
 			return
 		}
+		broadcast("quit")
 		a.emit("update-done", map[string]interface{}{"ok": true, "launching": true, "file": filepath.Base(dest), "path": dest})
 		time.Sleep(500 * time.Millisecond)
 		a.Quit()
@@ -614,11 +633,12 @@ func (a *App) InstallUpdate() map[string]interface{} {
 		name := filepath.Base(strv(info["assetName"], "setup.exe"))
 		dest := filepath.Join(dir, fmt.Sprintf("update-%d-%s", time.Now().Unix(), name))
 		part := filepath.Join(dir, updatePartName(name))
+		direct := strv(info["url"], "")
 		url := strv(info["proxyUrl"], "")
 		if url == "" {
-			url = strv(info["url"], "")
+			url = direct
 		}
-		err := downloadTo(url, dest, part, func(rec, total int64) {
+		err := downloadWithFallback(url, direct, dest, part, func(rec, total int64) {
 			pct := 0
 			if total > 0 {
 				pct = int(minF(99, float64(rec)/float64(total)*100))
@@ -639,15 +659,17 @@ func (a *App) InstallUpdate() map[string]interface{} {
 			a.emit("update-done", map[string]interface{}{"ok": false, "code": code, "error": err.Error()})
 			return
 		}
-		broadcast("quit")
-		time.Sleep(400 * time.Millisecond)
+		// 先起安装器，成功后再广播退出，避免安装器失败时其它宠物已经退光
+		snapshotRestoreForRestart()
 		if !a.spawnSilentUpdate(dest) {
 			_ = os.Remove(dest)
 			_ = os.Remove(part)
 			crashLog("update", "LAUNCH: 无法启动安装程序")
 			a.emit("update-done", map[string]interface{}{"ok": false, "code": "LAUNCH", "error": t3("无法启动安装程序", "Could not launch the installer", "インストーラーを起動できません")})
+			clearRestartSnapshot()
 			return
 		}
+		broadcast("quit")
 		time.Sleep(500 * time.Millisecond)
 		a.Quit()
 	}()

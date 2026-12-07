@@ -80,10 +80,12 @@ func (a *App) fullscreenEnabled() bool {
 func (a *App) fullscreenLoop() {
 	t := time.NewTicker(fullscreenPollInterval)
 	defer t.Stop()
-	// 独立的快速巡检：窗口被“显示桌面”压到后面时，500ms 一次会让桌宠消失约半秒。
-	// 200ms 一次能把空窗压到几乎察觉不到；只在真正被压/被改尺寸时才动，开销可忽略。
-	heal := time.NewTicker(200 * time.Millisecond)
+	// 窗口自愈巡检：正常时 500ms 一次即可（“显示桌面”把窗口压下去的空窗容忍半秒）；
+	// 一旦检测到异常（被压 / 被改尺寸），短时间内提速到 100ms，尽快把窗口拉回来。
+	// 这样把常态的系统调用开销降到 1/5，又保留异常时的快速反应。
+	heal := time.NewTicker(500 * time.Millisecond)
 	defer heal.Stop()
+	var healBoostUntil time.Time
 	for {
 		select {
 		case <-t.C:
@@ -92,8 +94,24 @@ func (a *App) fullscreenLoop() {
 			a.mu.Lock()
 			ready := !a.quitting && a.hwnd != 0 && a.petInit
 			a.mu.Unlock()
-			if ready {
-				a.selfHealWindow()
+			if !ready {
+				continue
+			}
+			if a.selfHealWindow() {
+				// 本轮做了修正：进入 3 秒提速窗口
+				healBoostUntil = time.Now().Add(3 * time.Second)
+			}
+			// 提速窗口内改用 100ms 高频巡检
+			if time.Now().Before(healBoostUntil) {
+				select {
+				case <-time.After(100 * time.Millisecond):
+				}
+				a.mu.Lock()
+				stillReady := !a.quitting && a.hwnd != 0 && a.petInit
+				a.mu.Unlock()
+				if stillReady && a.selfHealWindow() {
+					healBoostUntil = time.Now().Add(3 * time.Second)
+				}
 			}
 		}
 	}
@@ -352,7 +370,7 @@ func (a *App) restoreAfterFullscreenIfCurrent(h uintptr, generation uint64) {
 		a.mu.Unlock()
 		return
 	}
-	wa := getWorkArea()
+	wa := a.selectedWorkArea()
 	dpi := getDPI(h)
 	if dpi <= 0 {
 		dpi = 96
@@ -485,7 +503,7 @@ func probeConclusiveFullscreen() bool {
 // 会让系统改掉我们窗口的矩形或区域，表现为“桌宠消失 / 应用被压在后面”。
 // 这里每轮（500ms）核对：隐藏时不动；否则窗口矩形必须等于工作区、且窗口可见。
 // 不符就立刻纠正并写日志，便于定位是哪一步把窗口弄坏的。
-func (a *App) selfHealWindow() {
+func (a *App) selfHealWindow() bool {
 	a.windowOpMu.Lock()
 	defer a.windowOpMu.Unlock()
 	a.mu.Lock()
@@ -494,11 +512,11 @@ func (a *App) selfHealWindow() {
 	wa := a.workArea
 	a.mu.Unlock()
 	if h == 0 || quitting || hidden || fsHidden || !shown {
-		return
+		return false
 	}
 	var wr RECT
 	if ok, _, _ := procGetWindowRect.Call(h, uintptr(unsafe.Pointer(&wr))); ok == 0 {
-		return
+		return false
 	}
 	// DWM 隐形（cloaked）时窗口“可见”但不出画，改 z-order / 尺寸都没意义；只记录起止时间。
 	if procDwmGetWindowAttribute.Find() == nil {
@@ -511,14 +529,14 @@ func (a *App) selfHealWindow() {
 				crashLog("cloak", "window cloaked by DWM")
 			}
 			a.mu.Unlock()
-			return
+			return false
 		}
 		if !a.cloakAt.IsZero() {
 			d := time.Since(a.cloakAt)
 			a.cloakAt = time.Time{}
 			a.mu.Unlock()
 			crashLog("cloak", fmt.Sprintf("uncloaked after %s", d.Round(10*time.Millisecond)))
-			return
+			return false
 		}
 		a.mu.Unlock()
 	}
@@ -530,7 +548,7 @@ func (a *App) selfHealWindow() {
 			wr.Left, wr.Top, wr.Right, wr.Bottom, wa.Left, wa.Top, wa.Right, wa.Bottom, vis != 0))
 		a.showWindowLocked()
 		a.updateWindowRegion(true)
-		return
+		return false
 	}
 	// 窗口“看起来正常”但仍可能被“显示桌面”压在所有置顶窗口之下（样式仍是 TOPMOST，
 	// visible 也是 true，画面却什么都没有）。检测置顶层是否被别人插到前面：若有窗口压在我们
@@ -544,7 +562,7 @@ func (a *App) selfHealWindow() {
 		}
 		a.mu.Unlock()
 		if tooSoon {
-			return
+			return false
 		}
 		crashLog("self-heal", "z-order lost (hidden behind shell), re-raising topmost")
 		raiseTopmost(h)
@@ -552,7 +570,9 @@ func (a *App) selfHealWindow() {
 		// “显示桌面”之类的系统动画会在一小段时间内持续重排 z-order，单次提顶可能又被压下。
 		// 延迟再补一次，把这段动画窗口盖住。
 		time.AfterFunc(350*time.Millisecond, func() { raiseTopmost(h) })
+		return true
 	}
+	return false
 }
 
 // windowIsTopmostFront 判断窗口是否处于置顶层的最前（z-order 顶部没有别的顶层窗口压着）。

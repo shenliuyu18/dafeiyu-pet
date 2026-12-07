@@ -117,6 +117,10 @@ export interface PetApi {
   keyCheck(provider: string, key: string): Promise<{ ok: boolean; errorCode?: string; error?: string; errorHint?: string; latencyMs?: number }>;
   keyClear(provider: string): Promise<{ ok: boolean }>;
   refreshUsage(): Promise<Ledger>;
+  monitorList(): Promise<{ monitors: Array<{ key: string; label: string; main: boolean; current: boolean }>; selected: string }>;
+  setMonitor(key: string): Promise<{ ok: boolean; monitor?: string; error?: string }>;
+  setLowPower(on: boolean): Promise<{ ok: boolean; enabled: boolean; restartRequired: boolean }>;
+  restartApp(): Promise<{ ok: boolean; restarting?: boolean }>;
   fullscreenDiagnostics(): Promise<FullscreenDiagnostics>;
   exportDiagnostics(): Promise<{ ok: boolean; path?: string; size?: number; error?: string }>;
   pomoStats(): Promise<PomoStats>;

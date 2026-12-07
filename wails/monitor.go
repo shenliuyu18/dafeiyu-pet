@@ -1,0 +1,229 @@
+package main
+
+import (
+	"sort"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// 多屏选择：把桌宠限制在某一块显示器上。
+//
+// 默认屏（""）沿用旧行为：窗口铺满主屏工作区，宠物坐标相对窗口左上角。
+// 选定某块屏后，窗口仍铺满该屏工作区，只是工作区换成了那一块；
+// 因此移动显示器 = 换 workArea + 把宠物坐标夹回新工作区，Region 换算不受影响。
+
+const (
+	monitorDefaultToPrimary = 0x00000001
+	monitorinfofPrimary     = 0x00000001
+)
+
+type monitorEnumEntry struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	X     int32  `json:"x"`
+	Y     int32  `json:"y"`
+	W     int32  `json:"w"`
+	H     int32  `json:"h"`
+	Work  RECT   `json:"work"`
+	DPI   int    `json:"dpi"`
+	Main  bool   `json:"main"`
+}
+
+var procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
+var shcore = windows.NewLazySystemDLL("shcore.dll")
+
+var procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
+
+type monitorEnumCtx struct {
+	out []monitorEnumEntry
+}
+
+func monikerOf(mi monitorInfo, idx int) string {
+	if mi.DwFlags&monitorinfofPrimary != 0 {
+		return "primary"
+	}
+	// 用工作区左上角做稳定标识：同一块屏在多次运行间不变，插拔顺序变化也不影响已保存的选择
+	return "m" + itoa(int(mi.RcWork.Left)) + "_" + itoa(int(mi.RcWork.Top))
+}
+
+func labelOf(mi monitorInfo, idx int) string {
+	return itoa(int(mi.RcWork.Right-mi.RcWork.Left)) + "×" + itoa(int(mi.RcWork.Bottom-mi.RcWork.Top))
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [12]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+// listMonitors 枚举所有显示器（含工作区与 DPI），供设置页渲染下拉。
+func listMonitors() []monitorEnumEntry {
+	ctx := &monitorEnumCtx{}
+	cb := syscall.NewCallback(func(hMon uintptr, hdc uintptr, rect uintptr, data uintptr) uintptr {
+		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+		if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+			return 1
+		}
+		dpi := 96
+		if procGetDpiForMonitor.Find() == nil {
+			var dx, dy uint32
+			const mdtEffectiveDPI = 0
+			if hr, _, _ := procGetDpiForMonitor.Call(hMon, mdtEffectiveDPI, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); hr == 0 && dx > 0 {
+				dpi = int(dx)
+			}
+		}
+		idx := len(ctx.out)
+		ctx.out = append(ctx.out, monitorEnumEntry{
+			Key:   monikerOf(mi, idx),
+			Label: labelOf(mi, idx),
+			X:     mi.RcMonitor.Left,
+			Y:     mi.RcMonitor.Top,
+			W:     mi.RcMonitor.Right - mi.RcMonitor.Left,
+			H:     mi.RcMonitor.Bottom - mi.RcMonitor.Top,
+			Work:  mi.RcWork,
+			DPI:   dpi,
+			Main:  mi.DwFlags&monitorinfofPrimary != 0,
+		})
+		return 1
+	})
+	procEnumDisplayMonitors.Call(0, 0, cb, 0)
+	sort.SliceStable(ctx.out, func(i, j int) bool {
+		if ctx.out[i].Main != ctx.out[j].Main {
+			return ctx.out[i].Main
+		}
+		if ctx.out[i].X != ctx.out[j].X {
+			return ctx.out[i].X < ctx.out[j].X
+		}
+		return ctx.out[i].Y < ctx.out[j].Y
+	})
+	return ctx.out
+}
+
+// monitorByKey 按保存的标识找显示器；找不到（拔掉了）返回 nil。
+func monitorByKey(key string) *monitorEnumEntry {
+	if key == "" {
+		return nil
+	}
+	for _, m := range listMonitors() {
+		if m.Key == key {
+			mm := m
+			return &mm
+		}
+	}
+	return nil
+}
+
+// monitorListForUI 返回设置页需要的显示器列表；首个平铺项表示“跟随主屏”。
+func (a *App) monitorListForUI() []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, maxInstances)
+	sel := a.getString("monitor", "")
+	for i, m := range listMonitors() {
+		label := m.Label
+		if i == 0 {
+			label = "主屏 · " + label
+		}
+		out = append(out, map[string]interface{}{
+			"key": m.Key, "label": label, "main": m.Main,
+			"current": m.Key == sel || (sel == "" && m.Main),
+		})
+	}
+	return out
+}
+
+// MonitorList 给前端读取显示器列表（设置页打开时调用）。
+func (a *App) MonitorList() map[string]interface{} {
+	return map[string]interface{}{"monitors": a.monitorListForUI(), "selected": a.getString("monitor", "")}
+}
+
+// SetMonitor 切换宠物所在显示器：写入状态、移动窗口、夹取宠物位置。
+func (a *App) SetMonitor(key string) map[string]interface{} {
+	mons := listMonitors()
+	var target *monitorEnumEntry
+	for i := range mons {
+		if mons[i].Key == key || (key == "" && mons[i].Main) {
+			target = &mons[i]
+			break
+		}
+	}
+	if target == nil {
+		return map[string]interface{}{"ok": false, "error": t3("找不到这块显示器，可能已断开", "That monitor is not connected", "そのモニターは接続されていません")}
+	}
+	saved := ""
+	if !target.Main {
+		saved = target.Key
+	}
+	a.set("monitor", saved)
+	a.saveState()
+	a.moveToMonitor(target.Work)
+	return map[string]interface{}{"ok": true, "monitor": saved}
+}
+
+// selectedWorkArea 返回当前应使用的工作区：选中屏有效则用它的工作区，否则主屏工作区。
+func (a *App) selectedWorkArea() RECT {
+	if key := a.getString("monitor", ""); key != "" {
+		if m := monitorByKey(key); m != nil && m.Work.Right > m.Work.Left {
+			return m.Work
+		}
+	}
+	return getWorkArea()
+}
+
+// moveToMonitor 把窗口铺到目标工作区，并把宠物坐标夹进新工作区。
+func (a *App) moveToMonitor(wa RECT) {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
+	dpi := 96.0
+	a.mu.Lock()
+	h := a.hwnd
+	if a.dpi > 0 {
+		dpi = a.dpi
+	}
+	a.workArea = wa
+	ww := float64(wa.Right-wa.Left) / dpi
+	wh := float64(wa.Bottom-wa.Top) / dpi
+	ps := a.petScale
+	if a.petX > ww-80*ps {
+		a.petX = ww - 80*ps
+	}
+	if a.petY > wh-80*ps {
+		a.petY = wh - 80*ps
+	}
+	if a.petX < 0 {
+		a.petX = 0
+	}
+	if a.petY < 0 {
+		a.petY = 0
+	}
+	px, py := a.petX, a.petY
+	a.mu.Unlock()
+
+	if h != 0 {
+		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top),
+			uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate)
+	}
+	crashLog("monitor", "moved to work area")
+	a.updateWindowRegion(true)
+	// 前端按窗口内坐标渲染，通知它刷新画布尺寸与位置
+	a.emit("monitor-changed", map[string]interface{}{
+		"x": px, "y": py,
+		"w": wa.Right - wa.Left, "h": wa.Bottom - wa.Top,
+	})
+}

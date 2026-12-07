@@ -46,6 +46,8 @@ func defaultState() map[string]interface{} {
 		"pomoHistory":       []interface{}{},
 		"schemaVersion":     currentStateSchema,
 		"lang":              systemUILang(),
+		"monitor":           "",
+		"lowPower":          false,
 	}
 }
 
@@ -290,6 +292,7 @@ func (a *App) petStatus() map[string]interface{} {
 		"pinnedActions":     pinnedActionsOf(s),
 		"onlyPrimarySound":  boolv(s["onlyPrimarySound"], false),
 		"multiWarnOff":      boolv(s["multiWarnOff"], false),
+		"lowPower":          boolv(s["lowPower"], false),
 	}
 	sati := numOr(s["satiety"], 78)
 	mood := numOr(s["mood"], 82)

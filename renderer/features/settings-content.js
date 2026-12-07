@@ -179,6 +179,7 @@ async function openSettings() {
   settingsEl.classList.remove('hide');
   settingsEl.setAttribute('aria-hidden', 'false');
   showHome();
+  if (typeof refreshMonitorOptions === 'function') refreshMonitorOptions();
   positionSettings();
   requestAnimationFrame(() => {
     if (!settingsOpen) return;

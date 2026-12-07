@@ -4,6 +4,32 @@
 
 const USAGE_ROW_LABELS = ['可用余额', '赠送余额', '充值余额'];
 
+// 账本一直停在“读取中”的看门狗：多开时副实例只读主实例缓存，
+// 主实例刷新失败或广播丢失时，气泡会永远转圈。超时后给出可操作提示与重试。
+const USAGE_LOAD_TIMEOUT = 20000;
+let usageWatchdog = null;
+
+function armUsageWatchdog() {
+  clearTimeout(usageWatchdog);
+  usageWatchdog = setTimeout(() => {
+    if (!S.ledgerOn) return;
+    // 已经有结果（成功或失败）就不打扰
+    if (S.ledger && !S.ledger.pending) return;
+    withBubbleRoom(() => {
+      bubbleSetText('账单读取超时');
+      uNote.textContent = '暂时没能拿到账单，可点下方「重新检测」再试一次。';
+      uNote.classList.add('err');
+      if (hasApi && typeof api.refreshUsage === 'function') uRetry.classList.remove('hide');
+      revealBubble(12000);
+    });
+  }, USAGE_LOAD_TIMEOUT);
+}
+
+function clearUsageWatchdog() {
+  clearTimeout(usageWatchdog);
+  usageWatchdog = null;
+}
+
 function showUsage(ledger, animate = true) {
   if (!S.ledgerOn) return;
   const cur = ledger || S.ledger;
@@ -68,8 +94,10 @@ function renderUsage(l, animate) {
     barsEl.classList.add('hide');
     usageEl.classList.remove('hide');
     revealBubble(9000);
+    armUsageWatchdog();
     return;
   }
+  clearTimeout(usageWatchdog);
   clearTimeout(S.bubbleTimer);
   const label = (l && l.providerLabel) || 'API';
   if (l.pending) {

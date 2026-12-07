@@ -46,8 +46,14 @@ const (
 	idYes         = 6
 )
 
+// useLocalNamespace 在全局命名空间创建被拒时置位，之后所有实例名改用 Local\。
+var useLocalNamespace bool
+
 func baseInstanceName() string {
 	name := `Global\dafeiyu-desktop-pet-wails`
+	if useLocalNamespace {
+		name = `Local\dafeiyu-desktop-pet-wails`
+	}
 	if isLite() {
 		name += "-lite"
 	}
@@ -65,24 +71,42 @@ func slotMutexName(slot int) string {
 }
 
 // lockSlot 抢占某个槽位；返回 false 表示已被占用或创建失败。
+// 创建被拒（无全局命名空间权限 / 杀软拦截）时降级到 Local\ 再试一次：
+// 否则 16 个槽全失败会被上层误判成“槽位已满”，弹「最多 16 只」后直接退出。
 func lockSlot(slot int) bool {
+	if ok, denied := tryLockSlot(slot); ok {
+		return true
+	} else if !denied {
+		return false
+	}
+	if !useLocalNamespace {
+		useLocalNamespace = true
+		crashLog("instance", "Global namespace denied, falling back to Local")
+		if ok, _ := tryLockSlot(slot); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func tryLockSlot(slot int) (ok bool, denied bool) {
 	name, _ := syscall.UTF16PtrFromString(slotMutexName(slot))
 	h, err := windows.CreateMutex(nil, false, name)
 	if err != nil {
-		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-			if h != 0 {
-				windows.CloseHandle(h)
-			}
-			return false
+		if h != 0 {
+			windows.CloseHandle(h)
 		}
-		return false
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return false, true
+		}
+		return false, false
 	}
 	if instanceMutex != 0 {
 		windows.CloseHandle(instanceMutex)
 	}
 	instanceMutex = h
 	instanceSlot = slot
-	return true
+	return true, false
 }
 
 func slotAlive(slot int) bool {
@@ -190,7 +214,9 @@ func writeEndpoint(ep instanceEndpoint) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(endpointPath(ep.Slot), b, 0o600)
+	// 原子写：并发启停时别的进程可能正读这份文件，半截 JSON 会被判成“不可达”，
+	// 导致钱包刷新与托盘广播静默丢失。
+	return writeFileAtomic(endpointPath(ep.Slot), b)
 }
 
 func readEndpoint(slot int) (instanceEndpoint, bool) {
@@ -331,6 +357,11 @@ func startInstanceIPC(a *App) {
 		go a.refreshUsageForce(true)
 		w.Write([]byte("ok"))
 	}))
+	// 主实例刷新出结果后广播；副实例据此重读缓存并更新气泡。
+	mux.HandleFunc("/ledger-updated", authed(func(w http.ResponseWriter, r *http.Request) {
+		a.applyLedgerUpdate()
+		w.Write([]byte("ok"))
+	}))
 	mux.HandleFunc("/notify", authed(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 8<<10))
 		var msg struct {
@@ -365,6 +396,9 @@ func restoreSlotsPath() string { return filepath.Join(configRootDir(), "restore.
 
 type restoreFile struct {
 	Slots []int `json:"slots"`
+	// PendingRestart 表示这次退出是更新/自愈重启链路的一部分：
+	// 槽位由待重启的快照保留，各实例退出时不要把自己的槽位删掉。
+	PendingRestart bool `json:"pendingRestart,omitempty"`
 }
 
 func readRestoreSlots() []int {
@@ -389,31 +423,62 @@ func readRestoreSlots() []int {
 }
 
 func writeRestoreSlots(slots []int) {
-	slots = append([]int(nil), slots...)
-	sort.Ints(slots)
-	b, err := json.Marshal(restoreFile{Slots: slots})
+	writeRestoreState(restoreFile{Slots: slots})
+}
+
+// writeRestoreState 原子写整份恢复状态（含待重启标记）。
+func writeRestoreState(rf restoreFile) {
+	rf.Slots = append([]int(nil), rf.Slots...)
+	sort.Ints(rf.Slots)
+	uniq := rf.Slots[:0]
+	for i, s := range rf.Slots {
+		if i == 0 || s != rf.Slots[i-1] {
+			uniq = append(uniq, s)
+		}
+	}
+	rf.Slots = uniq
+	b, err := json.Marshal(rf)
 	if err != nil {
 		return
 	}
-	p := restoreSlotsPath()
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(dir, ".restore.json.tmp-*")
+	_ = writeFileAtomic(restoreSlotsPath(), b)
+}
+
+func readRestoreState() restoreFile {
+	var rf restoreFile
+	b, err := os.ReadFile(restoreSlotsPath())
 	if err != nil {
-		return
+		return rf
 	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
-		return
+	_ = json.Unmarshal(b, &rf)
+	return rf
+}
+
+// snapshotRestoreForRestart 在广播退出之前把当前存活槽位固化为待重启快照。
+// 更新/自愈重启会逐个退出所有实例，而退出流程默认会删掉自己的槽位；
+// 若不先锁住快照，最后一只退出时列表会退化成 [1]，多开会话只剩一只。
+func snapshotRestoreForRestart() {
+	unlock := lockNamed(baseInstanceName() + "-restore")
+	defer unlock()
+	slots := aliveSlots()
+	if len(slots) == 0 {
+		slots = readRestoreSlots()
 	}
-	if err := tmp.Close(); err != nil {
-		return
+	if len(slots) == 0 {
+		slots = []int{instanceSlot}
 	}
-	_ = os.Rename(name, p)
+	writeRestoreState(restoreFile{Slots: slots, PendingRestart: true})
+}
+
+// clearRestartSnapshot 由恢复会话的启动器在拉起完槽位后调用。
+func clearRestartSnapshot() {
+	unlock := lockNamed(baseInstanceName() + "-restore")
+	defer unlock()
+	rf := readRestoreState()
+	if rf.PendingRestart {
+		rf.PendingRestart = false
+		writeRestoreState(rf)
+	}
 }
 
 // instanceLaunchArgs 子进程必须继承隔离模式与调试开关，否则会跑到正式命名空间。
@@ -450,6 +515,7 @@ func runRestoreSession() {
 	}
 	slots = missingRestoreSlots(slots, slotAlive)
 	if len(slots) == 0 {
+		clearRestartSnapshot()
 		return
 	}
 	exe, err := os.Executable()
@@ -465,26 +531,37 @@ func runRestoreSession() {
 			time.Sleep(300 * time.Millisecond)
 		}
 	}
+	// 等子进程完成抢锁后再解除快照，避免它们还没启动、用户又手动退出时把快照改掉
+	time.AfterFunc(1500*time.Millisecond, clearRestartSnapshot)
 }
 
 // addRestoreSlot 把本槽位登记到会话恢复列表；并发启动时在互斥内合并，避免互相覆盖。
+// 待重启快照期间不改写：快照已经包含恢复会话应有的完整槽位集合。
 func addRestoreSlot() {
 	unlock := lockNamed(baseInstanceName() + "-restore")
 	defer unlock()
-	slots := readRestoreSlots()
-	for _, s := range slots {
+	rf := readRestoreState()
+	if rf.PendingRestart {
+		return
+	}
+	for _, s := range rf.Slots {
 		if s == instanceSlot {
 			return
 		}
 	}
-	writeRestoreSlots(append(slots, instanceSlot))
+	writeRestoreState(restoreFile{Slots: append(rf.Slots, instanceSlot)})
 }
 
 // removeRestoreSlot 只在本实例主动退出时调用；崩溃不写盘，下次开机仍会恢复这只。
+// 处于「更新/自愈重启」快照期间不删槽位：那批退出是为了重启后原样恢复。
 func removeRestoreSlot() {
 	unlock := lockNamed(baseInstanceName() + "-restore")
 	defer unlock()
-	slots := readRestoreSlots()
+	rf := readRestoreState()
+	if rf.PendingRestart {
+		return
+	}
+	slots := rf.Slots
 	out := make([]int, 0, len(slots))
 	for _, s := range slots {
 		if s != instanceSlot {
@@ -494,7 +571,7 @@ func removeRestoreSlot() {
 	if len(out) == 0 {
 		out = []int{1}
 	}
-	writeRestoreSlots(out)
+	writeRestoreState(restoreFile{Slots: out})
 }
 
 // instanceRole 返回当前槽位是否主实例（存活槽位中编号最小者）与总数。

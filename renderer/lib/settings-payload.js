@@ -35,6 +35,7 @@
       includePrerelease: S.includePrerelease,
       onlyPrimarySound: S.onlyPrimarySound,
       multiWarnOff: S.multiWarnOff,
+      lowPower: S.lowPower,
       customQuips: S.customQuips,
       useCustomQuips: S.useCustomQuips,
       pinnedActions: S.pinnedActions,

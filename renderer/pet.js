@@ -66,6 +66,7 @@ const setSfx = document.getElementById('set-sfx');
 const setLang = document.getElementById('set-lang');
 const setMemeOrder = document.getElementById('set-meme-order');
 const setPowerSave = document.getElementById('set-powersave');
+const setLowPower = document.getElementById('set-lowpower');
 const setAutoUpdate = document.getElementById('set-autoupdate');
 const setIncludePrerelease = document.getElementById('set-include-prerelease');
 const setLedgerSrc = document.getElementById('set-ledger-src');
@@ -172,16 +173,22 @@ window.__frameGap = (idle, roam) => {
 };
 // 省电档：电池时降到 6fps / 30fps，并把待机视频换成 CSS 呼吸。
 // 交互、拖拽、单次动作、番茄钟期间不暂停，避免「点了没反应」。
+// 非省电模式也有「长时间完全静止」阈值：待机视频循环解码是闲置 CPU 的大头
+// （实测占到一半以上），静置超过 DEEP_IDLE_MS 也暂停，只剩静态帧 + 低频呼吸。
 var powerIdle = false;
+var DEEP_IDLE_MS = 20000;
 function powerIdleEligible() {
-  if (!S.powerSaving || document.hidden) return false;
+  if (document.hidden) return false;
   if (S.dragging || oneShotPlaying || S.pomoRunning) return false;
   const kind = charNow().kind;
   if (kind !== 'video' && kind !== 'pack') return false;
   if (!vidEl.getAttribute('src') || vidEl.readyState < 2) return false;
   if (settingsOpen || pickerOpen || menuOpen) return true;
   if (!S.awake) return true;
-  return Date.now() - S.lastInteract > 10000;
+  const idleMs = Date.now() - S.lastInteract;
+  // 省电档 10 秒即暂停；普通模式要更久（20 秒）避免频繁启停视频
+  const threshold = S.powerSaving ? 10000 : DEEP_IDLE_MS;
+  return idleMs > threshold;
 }
 function updatePowerIdle() {
   const want = powerIdleEligible();
@@ -481,6 +488,7 @@ settingsEl.addEventListener('click', (e) => {
   else if (btn.dataset.fullscreenhide) applyFullscreenHide(btn.dataset.fullscreenhide === '1', true);
   else if (btn.dataset.memeorder) applyMemeOrder(btn.dataset.memeorder, true);
   else if (btn.dataset.powersave) applyPowerSave(btn.dataset.powersave, true);
+  else if (btn.dataset.lowpower !== undefined) applyLowPower(btn.dataset.lowpower === '1');
   else if (btn.dataset.autoupdate) applyAutoUpdate(btn.dataset.autoupdate === '1', true);
   else if (btn.dataset.prerelease !== undefined) applyIncludePrerelease(btn.dataset.prerelease === '1', true);
   else if (btn.id === 'pomo-minus') applyPomoMin(S.pomoMin - POMO_STEP, true);

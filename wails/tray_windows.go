@@ -500,8 +500,17 @@ func (t *Tray) showMenu() {
 		a.showInactive()
 		a.emit("show-picker", nil)
 	case 5:
-		l := a.refreshUsage()
-		a.emit("show-usage", l)
+		// 不能在这个（托盘窗口）线程同步查账本：HTTP 最长 9 秒，
+		// 期间托盘整个卡死，用户会误以为“退出卡住”。改到后台，结果用事件回填。
+		l := a.ledgerSnapshot()
+		if l != nil {
+			a.emit("show-usage", l)
+		}
+		go func() {
+			if cur := a.refreshUsage(); cur != nil {
+				a.emit("show-usage", cur)
+			}
+		}()
 	case 6:
 		a.showInactive()
 		a.emit("show-settings", nil)

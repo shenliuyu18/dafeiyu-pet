@@ -154,3 +154,44 @@ func TestUpdatePartName(t *testing.T) {
 		t.Fatalf("path separators should be sanitized: %q", got)
 	}
 }
+
+func TestDownloadWithFallbackRetriesDirectOnNetworkError(t *testing.T) {
+	payload := bytes.Repeat([]byte("A"), 2048)
+	directHits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directHits++
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "pkg.exe")
+	part := filepath.Join(dir, "pkg.exe.part")
+
+	// 主地址指向不可达端口，直链用测试服务器
+	bad := "http://127.0.0.1:1/nothing"
+	err := downloadWithFallback(bad, srv.URL, dest, part, nil)
+	if err != nil {
+		t.Fatalf("fallback should succeed, got %v", err)
+	}
+	if directHits != 1 {
+		t.Fatalf("direct hits = %d, want 1", directHits)
+	}
+	got, _ := os.ReadFile(dest)
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("downloaded %d bytes, want %d", len(got), len(payload))
+	}
+}
+
+func TestDownloadWithFallbackKeepsPrimaryWhenNoFallback(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "pkg.exe")
+	part := filepath.Join(dir, "pkg.exe.part")
+	err := downloadWithFallback("http://127.0.0.1:1/nothing", "", dest, part, nil)
+	if err == nil {
+		t.Fatal("expected network error with no fallback")
+	}
+	if updateErrorCode(err) != "NETWORK" {
+		t.Fatalf("error code = %s", updateErrorCode(err))
+	}
+}

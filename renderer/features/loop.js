@@ -2,19 +2,59 @@
  * 主循环、就绪标记、气泡定位与 Region 保活。
  */
 
+// 主循环调度：空闲时彻底停止 rAF，改用低频 setTimeout 推进，避免浏览器合成器
+// 以满速（实测 180fps）空转——这是闲置时 WebView2 CPU 的最大来源（实测停掉后
+// 12 秒 CPU 从 2.08s 降到 0.41s）。拖拽 / 漫游 / 动画播放 / 面板打开时恢复 rAF 满帧。
+let loopRafId = 0;
+let loopTimerId = 0;
+let loopActive = false; // 是否处于需要满帧的活动态
+
+
+function loopNeedsRaf() {
+  if (document.hidden) return false;
+  if (typeof S === 'undefined' || typeof P === 'undefined') return true;
+  if (S.dragging) return true;
+  if (S.panelOpen || (typeof menuOpen !== 'undefined' && menuOpen) || (typeof settingsOpen !== 'undefined' && settingsOpen) || (typeof pickerOpen !== 'undefined' && pickerOpen)) return true;
+  if (typeof oneShotPlaying !== 'undefined' && oneShotPlaying) return true;
+  // 正在移动（速度超过空闲阈值）时需要满帧
+  if (Math.abs(P.vx) > 14 || Math.abs(P.vy) > 14) return true;
+  return false;
+}
+
+function scheduleLoop() {
+  if (loopRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(loopRafId);
+  loopRafId = 0;
+  if (loopTimerId) { clearTimeout(loopTimerId); loopTimerId = 0; }
+  if (document.hidden) return;
+  loopActive = loopNeedsRaf();
+  if (loopActive) {
+    loopRafId = requestAnimationFrame(frame);
+  } else {
+    // 空闲：用 setTimeout 按 idleFrameGap 推进，绕开满速 rAF 合成
+    const ms = Math.max(80, idleFrameGap);
+    loopTimerId = setTimeout(() => { loopTimerId = 0; frame(typeof performance !== 'undefined' ? performance.now() : Date.now()); }, ms);
+  }
+}
+
 function frame(now) {
-  requestAnimationFrame(frame);
+  loopRafId = 0;
+  loopTimerId = 0;
   // 画面停更看门狗（定义在 runtime.js）：vidEl 在 pet.js 才定义，所以延迟到首帧再初始化。
   if (typeof initStallWatch === 'function') initStallWatch();
-  if (typeof watchRafGap === 'function') watchRafGap(now);
+  if (loopActive && typeof watchRafGap === 'function') watchRafGap(now);
   if (document.hidden) {
     lastFrame = now;
+    scheduleLoop();
     return;
   }
   const gap = now - lastFrame;
   // 拖拽必须满帧；漫游按 roamFrameGap（默认约 45fps）；空闲降到 10fps 左右。
   const gapLimit = window.PetLib.frameSchedule.gapLimit({ dragging: S.dragging, vx: P.vx, vy: P.vy, idleGap: idleFrameGap, roamGap: roamFrameGap });
-  if (gap < gapLimit) return;
+  if (loopActive && gap < gapLimit) {
+    // 满帧态下未到间隔：继续 rAF
+    loopRafId = requestAnimationFrame(frame);
+    return;
+  }
   // 注意：只有真正处理这一帧才推进 lastFrame。若每次 rAF 都更新，
   // 空闲时 gap 永远是 ~16ms，会一帧都进不来。
   lastFrame = now;
@@ -41,6 +81,16 @@ function frame(now) {
       api.reportPos({ x: rx, y: ry, s: petScale });
     }
   }
+  scheduleLoop();
+}
+
+// wakeLoop 在发生任何可能让宠物动起来 / 需要满帧的交互时调用，立即切回 rAF。
+function wakeLoop() {
+  if (loopActive && loopRafId) return;
+  if (loopRafId) { cancelAnimationFrame(loopRafId); loopRafId = 0; }
+  if (loopTimerId) { clearTimeout(loopTimerId); loopTimerId = 0; }
+  loopActive = true;
+  loopRafId = requestAnimationFrame(frame);
 }
 
 // 省电待机的呼吸位移：跟着主循环的空闲帧率（约 10fps）走，替代原来 60fps 的 CSS 动画。

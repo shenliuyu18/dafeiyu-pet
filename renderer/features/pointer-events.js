@@ -98,6 +98,7 @@ hitEl.addEventListener('mousedown', (e) => {
   closeSettings();
   closePicker();
   S.dragging = true;
+  if (typeof wakeLoop === 'function') wakeLoop();
   S.downAt = Date.now();
   S.downX = e.clientX;
   S.downY = e.clientY;
@@ -128,6 +129,7 @@ document.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', () => {
   if (!S.dragging) return;
   S.dragging = false;
+  if (typeof wakeLoop === 'function') wakeLoop(); // 惯性滑行需要满帧；静止后调度器会自行降回低频
   stage.classList.remove('drag');
   applyBase();
 

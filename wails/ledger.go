@@ -140,6 +140,44 @@ func (a *App) ledgerSource() string {
 	return ledgerSourceLocked(a.state)
 }
 
+// applyLedgerUpdate 副实例收到主实例的刷新通知：重读缓存并推给页面。
+// 副实例不发网络请求，缓存是唯一数据源；主实例刚写过缓存，这里直接读即可。
+func (a *App) applyLedgerUpdate() {
+	if instanceIsLeader {
+		return
+	}
+	a.mu.Lock()
+	if !a.ledgerOnLocked() {
+		a.mu.Unlock()
+		return
+	}
+	src := ledgerSourceLocked(a.state)
+	a.mu.Unlock()
+	c := readLedgerCache()
+	if c == nil || strv(c["source"], "") != src {
+		return
+	}
+	c["lang"] = uiLang()
+	a.mu.Lock()
+	if src == ledgerSourceLocked(a.state) {
+		a.ledger = c
+	}
+	a.mu.Unlock()
+	a.emit("usage", c)
+	a.trayRefresh()
+}
+
+// ledgerSnapshot 读当前内存里的账本（不触发网络），供托盘立即展示已知结果。
+func (a *App) ledgerSnapshot() map[string]interface{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.ledgerOnLocked() {
+		return nil
+	}
+	return a.ledger
+}
+
+// refreshUsage 供 5 分钟巡检与开机首读使用。
 func (a *App) refreshUsage() map[string]interface{} {
 	return a.refreshUsageForce(false)
 }
@@ -171,8 +209,14 @@ func (a *App) refreshUsageForce(force bool) map[string]interface{} {
 			}
 			return c
 		}
+		// 缓存还没生成（主实例刚启动 / 刚改 Key）：请主实例刷新，同时把已有缓存返回兜底。
+		// 之后主实例写盘会广播 ledger-updated，这里不必死等。
 		go func() { _, _ = callInstance(leaderSlot(), "refresh", nil) }()
-		return cached
+		if cached != nil {
+			return cached
+		}
+		// 连旧值都没有：返回一个 pending 结构，让气泡明确显示"读取中"而不是空壳。
+		return map[string]interface{}{"source": src, "provider": src, "pending": true}
 	}
 
 	// 打开账本、改 Key、切来源时都希望看到最新余额：
@@ -388,6 +432,9 @@ func (a *App) setLedger(provider string, generation uint64, l map[string]interfa
 	a.mu.Unlock()
 	if current {
 		a.emit("usage", l)
+		// 主实例拉完结果后通知副实例：它们不会自己发网络请求，只读缓存；
+		// 不广播的话副实例的气泡会一直停在“正在读取账单…”。
+		broadcast("ledger-updated")
 	}
 	a.writeLedgerCache(l)
 	a.trayRefresh()

@@ -209,6 +209,7 @@ html = html.replace('<script src="app-state.js"></script>', `<script src="app-st
   html = html.replace('<script src="features/character-settings.js"></script>', `<script src="features/character-settings.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/fs-diag.js"></script>', `<script src="features/fs-diag.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/settings-toggles.js"></script>', `<script src="features/settings-toggles.js?v=${pkg.version}"></script>`);
+  html = html.replace('<script src="features/monitors.js"></script>', `<script src="features/monitors.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/usage.js"></script>', `<script src="features/usage.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/picker-pins.js"></script>', `<script src="features/picker-pins.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/settings-content.js"></script>', `<script src="features/settings-content.js?v=${pkg.version}"></script>`);

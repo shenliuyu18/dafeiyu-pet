@@ -97,6 +97,7 @@ function playOnce(pool, restart) {
   clearTimeout(oneShotTimer);
   const seq = ++oneShotSeq;
   oneShotPlaying = true;
+  if (typeof wakeLoop === 'function') wakeLoop();
   // 动画形状会突变：先让 Go 短暂保持整窗 Region，再扩盒、开播。
   if (api.holdRegion) api.holdRegion(220);
   const back = () => {

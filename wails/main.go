@@ -163,6 +163,7 @@ type App struct {
 	regionPending bool      // 节流窗口内被压下的那次更新
 	lastBoxes     string    // 上次上报的命中框 JSON，完全一致时跳过 Region 重算
 	accentFixed   bool      // 是否已做过 Win10 毛玻璃修复
+	wsTrimAt      time.Time // 上次回收 WebView2 工作集的时刻（限频）
 }
 
 func main() {
@@ -185,9 +186,9 @@ func main() {
 	if preferred == 0 && !hasArg("--autostart") && !hasArg("--no-confirm") {
 		if n := instanceCount(); n >= warnInstances {
 			if !confirmBox(fmt.Sprintf(t3(
-				"现在已经有 %d 只桌宠，每只约占用 290 MB 内存、漫游时约 23%% 单核。确定再养一只吗？",
-				"There are already %d pets running, about 290 MB and ~23%% of one core each while roaming. Add another one?",
-				"すでに %d 匹のペットがいます（1匹あたり約290MB、散歩中はCPU1コアの約23%%）。もう1匹追加しますか？"), n)) {
+				"现在已经有 %d 只桌宠，每只约占用 400–600 MB 内存（含 WebView2）、漫游时约 23%% 单核。确定再养一只吗？",
+				"There are already %d pets running, about 400-600 MB each (including WebView2) and ~23%% of one core while roaming. Add another one?",
+				"すでに %d 匹のペットがいます（1匹あたり約400〜600MB、WebView2込み。散歩中はCPU1コアの約23%%）。もう1匹追加しますか？"), n)) {
 				return
 			}
 		}
@@ -214,6 +215,8 @@ func main() {
 		className: windowClass,
 		petScale:  0.85,
 	}
+	// GPU 加速只能在 WebView2 环境创建前决定：这里读一次低功耗模式。
+	lowPowerActive = powerOptsAtStartup()
 	distFS, err := fs.Sub(frontendAssets, "frontend/dist")
 	if err != nil {
 		crashLog("assets", err.Error())
@@ -255,6 +258,8 @@ func main() {
 			IsZoomControlEnabled:              false,
 			DisablePinchZoom:                  true,
 			ZoomFactor:                        1,
+			WebviewGpuIsDisabled:              lowPowerActive,
+			WebviewUserDataPath:               ensureWebviewDataDir(),
 		},
 	})
 	if err != nil {
@@ -319,6 +324,18 @@ func (a *App) startup(ctx context.Context) {
 			a.releaseMemory()
 		}
 	}()
+	// 副实例每 75 秒重读一次主实例写的缓存：不依赖主实例的广播也能跟上，
+	// 避免主实例刷新失败或广播丢失时气泡一直停在“读取中”。
+	go func() {
+		t := time.NewTicker(75 * time.Second)
+		defer t.Stop()
+		for range t.C {
+			if a.quitting || instanceIsLeader || !a.ledgerOn() {
+				continue
+			}
+			a.applyLedgerUpdate()
+		}
+	}()
 	// 启动时首读素材会产生一次性缓冲，密集回收几次把启动尖峰压下去：
 	// 实测启动 10 秒内峰值 ~790MB，回收后回落到 ~60MB
 	go func() {
@@ -360,6 +377,9 @@ func (a *App) releaseMemory() {
 		return
 	}
 	dbg.FreeOSMemory()
+	// WebView2 的工作集（视频解码、渲染缓冲）Chromium 不会主动还系统，
+	// 空闲时按阈值回收一次，避免长时间运行后常驻内存持续偏高。
+	a.maybeTrimWebviewMemory()
 }
 
 func hasArg(want string) bool {
@@ -807,6 +827,11 @@ func (a *App) SaveSettings(raw string) {
 	if v, ok := apply("multiWarnOff"); ok {
 		if b, ok := v.(bool); ok {
 			a.state["multiWarnOff"] = b
+		}
+	}
+	if v, ok := apply("lowPower"); ok {
+		if b, ok := v.(bool); ok {
+			a.state["lowPower"] = b
 		}
 	}
 	if v, ok := apply("character"); ok {

@@ -190,6 +190,15 @@
           <div class="set-hint">「固定不动」：先把她拖到想要的位置，她就一直待在那儿</div>
         </div>
         <div class="set-sec">
+          <div class="set-label">显示在哪块屏幕</div>
+          <div class="set-row" id="set-monitors">
+            <select id="set-monitor-select">
+              <option value="">主屏</option>
+            </select>
+          </div>
+          <div class="set-hint">多显示器时，可以让她固定待在某一块屏幕上。</div>
+        </div>
+        <div class="set-sec">
           <div class="set-label">省电模式</div>
           <div class="set-row" id="set-powersave">
             <button data-powersave="auto">自动（电池时）</button>
@@ -197,6 +206,14 @@
             <button data-powersave="off">关闭</button>
           </div>
           <div class="set-hint" id="power-hint">电池供电时降低帧率并暂停待机视频；插电时行为与之前一致。</div>
+        </div>
+        <div class="set-sec">
+          <div class="set-label">低功耗模式</div>
+          <div class="set-row" id="set-lowpower">
+            <button data-lowpower="0">关闭</button>
+            <button data-lowpower="1">开启</button>
+          </div>
+          <div class="set-hint" id="lowpower-hint">关闭显卡加速、改用软件渲染，闲置时 CPU 占用明显下降（适合笔记本续航）；内存基本不变。切换后需重启生效。</div>
         </div>
         <div class="set-sec">
           <div class="set-label">全屏视频 / 游戏</div>
@@ -358,7 +375,7 @@
             <button id="set-multi-add">🐟＋ 再养一只</button>
             <button id="set-multi-quit">❌ 全部退出</button>
           </div>
-          <div class="set-hint">每只宠物独立占用约 290 MB 内存，漫游时约占 23% 单核；同时超过 4 只会先弹确认。每只的形象、位置和番茄钟互相独立，语言/尺寸/字体/账本设置共享。</div>
+          <div class="set-hint">每只宠物独立占用约 400–600 MB 内存（含 WebView2），漫游时约占 23% 单核；同时超过 4 只会先弹确认。每只的形象、位置和番茄钟互相独立，语言/尺寸/字体/账本设置共享。</div>
         </div>
         <div class="set-sec">
           <div class="set-label">数量提醒</div>
@@ -507,6 +524,7 @@
 <script src="features/character-settings.js"></script>
 <script src="features/fs-diag.js"></script>
 <script src="features/settings-toggles.js"></script>
+<script src="features/monitors.js"></script>
 <script src="features/usage.js"></script>
 <script src="features/picker-pins.js"></script>
 <script src="features/settings-content.js"></script>

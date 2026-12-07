@@ -50,6 +50,7 @@ function handleInit(st) {
   S.includePrerelease = set.includePrerelease === true;
   S.onlyPrimarySound = set.onlyPrimarySound === true;
   S.multiWarnOff = set.multiWarnOff === true;
+  S.lowPower = set.lowPower === true;
   if (st.instance && typeof st.instance === 'object') {
     S.instance = { ...S.instance, ...st.instance };
   }

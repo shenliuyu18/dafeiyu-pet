@@ -138,3 +138,23 @@ function applyLedger(on, save) {
   syncSettingsUI();
   if (save) saveSettings();
 }
+
+// 低功耗模式：关闭 WebView2 显卡加速，改用软件渲染，闲置 CPU 明显下降。
+// 内存基本不变，文案不得宣称省内存。GPU 策略在进程启动时决定，切换后需重启生效。
+function applyLowPower(on) {
+  const want = !!on;
+  if (!hasApi || typeof api.setLowPower !== 'function') return;
+  Promise.resolve(api.setLowPower(want))
+    .then((r) => {
+      S.lowPower = !!(r && r.enabled);
+      // 用统一的 syncSettingsUI 重绘所有段控；单调用 syncSegmentButtons 在
+      // 某些加载顺序下作用域里拿不到该函数，按钮会停在旧高亮。
+      if (typeof syncSettingsUI === 'function') syncSettingsUI();
+      if (r && r.restartRequired && typeof askConfirm === 'function') {
+        askConfirm({ title: '重启生效', message: '低功耗模式需要重启桌宠才能生效，现在重启吗？' })
+          .then((yes) => { if (yes && api.restartApp) api.restartApp(); })
+          .catch(() => {});
+      }
+    })
+    .catch(() => {});
+}

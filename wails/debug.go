@@ -137,6 +137,11 @@ func startDebugServer(a *App) {
 			mrun.GC()
 			dbg.FreeOSMemory()
 		}
+		if r.URL.Query().Get("trim") == "1" {
+			before, after := trimWebviewWorkingSets()
+			w.Header().Set("X-Trim-Before-MB", strconv.Itoa(int(before>>20)))
+			w.Header().Set("X-Trim-After-MB", strconv.Itoa(int(after>>20)))
+		}
 		var ms mrun.MemStats
 		mrun.ReadMemStats(&ms)
 		out := map[string]interface{}{

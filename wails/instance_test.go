@@ -433,3 +433,84 @@ func TestLockNamedAcrossGoroutinesDoesNotWedge(t *testing.T) {
 		t.Fatal("lockNamed wedged: mutex ownership lost across OS threads")
 	}
 }
+
+func TestRestartSnapshotKeepsAllSlotsThroughQuit(t *testing.T) {
+	prevIso := isolatedMode
+	isolatedMode = true
+	t.Cleanup(func() { isolatedMode = prevIso })
+	t.Setenv("APPDATA", t.TempDir())
+
+	prevSlot := instanceSlot
+	t.Cleanup(func() { instanceSlot = prevSlot })
+
+	writeRestoreSlots([]int{1, 3, 4})
+	snapshotRestoreForRestart()
+	rf := readRestoreState()
+	if !rf.PendingRestart {
+		t.Fatal("snapshot should mark pendingRestart")
+	}
+	if len(rf.Slots) != 3 {
+		t.Fatalf("snapshot slots = %#v", rf.Slots)
+	}
+
+	// 每个实例退出时都不能删自己的槽位
+	for _, s := range []int{4, 3} {
+		instanceSlot = s
+		removeRestoreSlot()
+		if got := readRestoreSlots(); len(got) != 3 {
+			t.Fatalf("slot %d quit dropped slots: %#v", s, got)
+		}
+	}
+	// 启动期间的新实例也不该改写快照
+	instanceSlot = 5
+	addRestoreSlot()
+	if got := readRestoreSlots(); len(got) != 3 {
+		t.Fatalf("addRestoreSlot clobbered snapshot: %#v", got)
+	}
+
+	// 恢复完成后清除标记，随后的正常退出才生效
+	clearRestartSnapshot()
+	if readRestoreState().PendingRestart {
+		t.Fatal("pendingRestart should be cleared")
+	}
+	instanceSlot = 1
+	removeRestoreSlot()
+	if got := readRestoreSlots(); len(got) != 2 || got[0] != 3 || got[1] != 4 {
+		t.Fatalf("after clear, quit should drop only own slot: %#v", got)
+	}
+}
+
+func TestRestoreSlotsKeepPendingFlag(t *testing.T) {
+	prevIso := isolatedMode
+	isolatedMode = true
+	t.Cleanup(func() { isolatedMode = prevIso })
+	t.Setenv("APPDATA", t.TempDir())
+
+	writeRestoreState(restoreFile{Slots: []int{2, 2, 1}, PendingRestart: true})
+	rf := readRestoreState()
+	if !rf.PendingRestart || len(rf.Slots) != 2 || rf.Slots[0] != 1 || rf.Slots[1] != 2 {
+		t.Fatalf("state round trip = %#v", rf)
+	}
+}
+
+func TestApplyLedgerUpdateIgnoresLeader(t *testing.T) {
+	prevLead := instanceIsLeader
+	instanceIsLeader = true
+	t.Cleanup(func() { instanceIsLeader = prevLead })
+
+	// 主实例调用应直接返回，不读缓存、不发事件
+	a := &App{state: map[string]interface{}{"ledger": true, "ledgerSource": "deepseek"}}
+	a.applyLedgerUpdate() // 只要不 panic、不阻塞即可
+}
+
+func TestLedgerSnapshotHonorsLedgerOff(t *testing.T) {
+	a := &App{state: map[string]interface{}{"ledger": false}}
+	if got := a.ledgerSnapshot(); got != nil {
+		t.Fatalf("ledger off snapshot should be nil, got %#v", got)
+	}
+	a.state["ledger"] = true
+	a.state["ledger"] = true
+	if got := a.ledgerSnapshot(); got != nil {
+		t.Fatalf("empty ledger snapshot should be nil, got %#v", got)
+	}
+}

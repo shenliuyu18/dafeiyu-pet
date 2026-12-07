@@ -195,6 +195,42 @@ func (a *App) suppressFullscreenLocked(h uintptr) {
 	}
 }
 
+// refreshGeometryAndClamp 在真正显示前重新取工作区与 DPI，并把宠物夹回工作区。
+// 隐藏期间换屏 / 改缩放时轮询不会刷新几何，沿用旧值摆窗会让宠物落在屏外。
+func (a *App) refreshGeometryAndClamp() {
+	a.mu.Lock()
+	h := a.hwnd
+	a.mu.Unlock()
+	wa := a.selectedWorkArea()
+	dpi := getDPI(h)
+	if dpi <= 0 {
+		dpi = 96
+	}
+	scale := float64(dpi) / 96.0
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.workArea != wa || a.dpi != scale {
+		crashLog("geo-change", fmt.Sprintf("pre-show refresh wa %+v->%+v dpi %.2f->%.2f", a.workArea, wa, a.dpi, scale))
+	}
+	a.workArea = wa
+	a.dpi = scale
+	ww := float64(wa.Right-wa.Left) / scale
+	wh := float64(wa.Bottom-wa.Top) / scale
+	ps := a.petScale
+	if a.petX > ww-80*ps {
+		a.petX = ww - 80*ps
+	}
+	if a.petY > wh-80*ps {
+		a.petY = wh - 80*ps
+	}
+	if a.petX < 0 {
+		a.petX = 0
+	}
+	if a.petY < 0 {
+		a.petY = 0
+	}
+}
+
 func (a *App) showWindowLocked() {
 	a.mu.Lock()
 	if !a.shown || a.quitting || a.hidden || a.fsHidden || a.hwnd == 0 {
@@ -258,6 +294,7 @@ func (a *App) showPetWindowLocked(forced bool) {
 	a.fsHidden = false
 	a.fsDecider.release()
 	a.mu.Unlock()
+	a.refreshGeometryAndClamp()
 	a.showWindowLocked()
 	crashLog("window", fmt.Sprintf("show deferred_ms=%d forced=%v frontend_ready=%v", time.Since(start).Milliseconds(), forced, frontendReady))
 	a.updateWindowRegion(true)
@@ -270,7 +307,7 @@ func (a *App) SetupWindow() {
 		return
 	}
 	a.hwnd = h
-	wa := getWorkArea()
+	wa := a.selectedWorkArea()
 	dpi := getDPI(h)
 	if dpi <= 0 {
 		dpi = 96
@@ -303,6 +340,20 @@ func (a *App) SetupWindow() {
 		a.showFallbackDone = true
 		a.mu.Unlock()
 		a.showPetWindow(true)
+		// 兜底显示后前端可能始终没上报位置（脚本报错 / WebView 卡住）：
+		// 此时 Region 仍是 1×1，窗口“已显示”却完全不可见，自愈也因 petInit=false 跳过。
+		// 再等 2 秒，若仍无 petInit，就按默认 hit 盒放开 Region 并记日志，保证至少能看到宠物。
+		time.AfterFunc(2*time.Second, func() {
+			a.mu.Lock()
+			init := a.petInit
+			shown := a.shown
+			a.mu.Unlock()
+			if init || !shown {
+				return
+			}
+			crashLog("window", "fallback: petInit still false, opening default hit region")
+			a.updateWindowRegion(true)
+		})
 	})
 	if suppress {
 		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top), uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate|swpFrameChanged)
@@ -504,7 +555,7 @@ func (a *App) cursorLoop() {
 	lastX, lastY := int32(-99999), int32(-99999)
 	// 工作区 / DPI 很少变化：以前每 30ms 各查一次系统接口，空闲时纯属白烧 CPU。
 	// 现在每 2 秒核对一次，切显示器或改缩放后仍能在数秒内纠正。
-	wa := getWorkArea()
+	wa := a.selectedWorkArea()
 	probeScale := 1.0
 	if dpi := getDPI(a.hwnd); dpi > 0 {
 		probeScale = float64(dpi) / 96.0
@@ -597,8 +648,8 @@ func (a *App) cursorLoop() {
 			a.emit("cursor", map[string]interface{}{"x": cx, "y": cy, "over": over})
 		}
 		// 光标在桌宠附近、正在拖拽或开着面板时才需要高频率（16ms）；
-		// 其它时候 60ms 足够，空闲唤醒次数降一半。
-		sleep := 60 * time.Millisecond
+		// 远离时 100ms 足够——点击穿透判定 100ms 的延迟对用户无感，空闲唤醒次数降到约 1/6。
+		sleep := 100 * time.Millisecond
 		near := false
 		if init && hit.W > 0 && hit.H > 0 {
 			near = cx >= hit.X-90 && cx <= hit.X+hit.W+90 && cy >= hit.Y-90 && cy <= hit.Y+hit.H+90

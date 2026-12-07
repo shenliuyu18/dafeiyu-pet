@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -95,7 +97,9 @@ func (a *App) PowerStatus() map[string]interface{} {
 func (a *App) startPowerStatusLoop() {
 	go func() {
 		a.refreshPowerStatus(true)
-		t := time.NewTicker(5 * time.Second)
+		// 电源切换已有 PowerRegisterSuspendResumeNotification 事件立即推送，
+		// 这里的轮询只作兜底：5 秒一次纯属浪费唤醒，放宽到 30 秒。
+		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
 		for range t.C {
 			a.refreshPowerStatus(false)
@@ -206,7 +210,7 @@ func (a *App) resumeHealthCheck() {
 		return
 	}
 
-	wa := getWorkArea()
+	wa := a.selectedWorkArea()
 	dpi := getDPI(h)
 	if dpi <= 0 {
 		dpi = 96
@@ -296,8 +300,10 @@ func (a *App) restartAfterResume(reason string) {
 	if err != nil {
 		return
 	}
-	// 不再经过 cmd.exe，避免中文安装路径被按 OEM 代码页解析；helper 模式不拿单实例锁
-	cmd := exec.Command(exe, "--resume-restart-helper")
+	// 不再经过 cmd.exe，避免中文安装路径被按 OEM 代码页解析；helper 模式不拿单实例锁。
+	// 带上本实例的槽位与隔离标记，helper 才能回到同一个槽、不混进正式命名空间。
+	arg := fmt.Sprintf("--resume-restart-helper --slot=%d", instanceSlot)
+	cmd := exec.Command(exe, instanceLaunchArgs(arg)...)
 	cmd.SysProcAttr = hiddenProcAttr()
 	if err := cmd.Start(); err != nil {
 		crashLog("power", "启动重启器失败: "+err.Error())
@@ -316,7 +322,20 @@ func runResumeRestartHelper() {
 		crashLog("power", "读取重启目标失败: "+err.Error())
 		return
 	}
-	cmd := exec.Command(exe)
+	// 回到原来的槽位，否则会以最小空槽启动、与其它宠物错位
+	slot := 0
+	for _, a := range os.Args[1:] {
+		if strings.HasPrefix(a, "--slot=") {
+			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--slot=")); err == nil {
+				slot = n
+			}
+		}
+	}
+	args := instanceLaunchArgs()
+	if slot >= 1 && slot <= maxInstances {
+		args = append(args, fmt.Sprintf("--slot=%d", slot))
+	}
+	cmd := exec.Command(exe, args...)
 	if err := cmd.Start(); err != nil {
 		crashLog("power", "重启失败: "+err.Error())
 	}

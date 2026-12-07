@@ -56,6 +56,7 @@ function syncSettingsUI() {
   setPomoAnimVal.textContent = `${S.pomoAnimSec} 秒`;
   syncSegmentButtons(setPomoAnimPresets, (btn) => Number(btn.dataset.pomoAnim) === S.pomoAnimSec);
   syncSegmentButtons(setLedger, (btn) => (btn.dataset.ledger === '1') === S.ledgerOn);
+  syncSegmentButtons(setLowPower, (btn) => (btn.dataset.lowpower === '1') === S.lowPower);
   syncSegmentButtons(setAutoStart, (btn) => (btn.dataset.autostart === '1') === S.autoStart);
   syncSegmentButtons(setSafeResume, (btn) => (btn.dataset.saferesume === '1') === S.safeResume);
   syncSegmentButtons(setFullscreenHide, (btn) => (btn.dataset.fullscreenhide === '1') === S.fullscreenHide);
@@ -116,6 +117,7 @@ function applySharedSettings(set) {
   S.includePrerelease = includePrerelease;
   S.onlyPrimarySound = set.onlyPrimarySound === true;
   S.multiWarnOff = set.multiWarnOff === true;
+  S.lowPower = set.lowPower === true;
   S.customQuips = Array.isArray(set.customQuips) ? set.customQuips : [];
   S.useCustomQuips = set.useCustomQuips !== false;
   S.pinnedActions = {};

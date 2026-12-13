@@ -35,7 +35,7 @@ jobs:
           go-version-file: wails/go.mod
           cache-dependency-path: wails/go.sum
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'

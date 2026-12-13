@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/wailsapp/wails/v2 v2.16.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/text v0.42.0
+	golang.org/x/text v0.45.0
 )
 
 require (

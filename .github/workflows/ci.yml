@@ -15,7 +15,7 @@ jobs:
     name: Windows 构建与测试
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:

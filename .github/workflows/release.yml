@@ -26,7 +26,7 @@ jobs:
       # 签名私钥/公钥不再放在 job 级 env：只在需要的步骤内注入，缩小暴露面。
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 

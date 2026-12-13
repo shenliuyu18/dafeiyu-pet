@@ -19,7 +19,7 @@
   },
   "author": "shenliuyu",
   "devDependencies": {
-    "playwright-core": "^1.55.0",
+    "playwright-core": "^1.65.2",
     "typescript": "^5.9.3"
   }
 }

@@ -24,7 +24,14 @@ const stage = document.getElementById('stage');
 const petEl = document.getElementById('pet');
 const hitEl = document.getElementById('hit');
 const leanEl = document.getElementById('lean');
-const vidEl = document.getElementById('petVid');
+const vidElA = document.getElementById('petVid');
+const vidElB = document.getElementById('petVidB');
+// A/B 双 video 预载：默认关闭，用 --double-video 或 ?doubleVideo=1 开启。
+let vidEl = vidElA;
+function doubleVideoOn() {
+  if (window.__doubleVideo === true) return true;
+  try { return new URLSearchParams(location.search).get('doubleVideo') === '1'; } catch { return false; }
+}
 const petSnap = document.getElementById('petSnap');
 const snapCtx = petSnap ? petSnap.getContext('2d') : null;
 const petImgEl = document.getElementById('petImg');
@@ -199,6 +206,8 @@ function updatePowerIdle() {
     // 幂等：任何路径（如恢复可见）把视频放起来，都要重新暂停，
     // 否则会和 body.power-idle 的 CSS 呼吸叠加，省电档失效。
     if (!vidEl.paused) vidEl.pause();
+    const other = vidEl === vidElA ? vidElB : vidElA;
+    if (!other.paused) other.pause();
   } else if (changed && vidEl.getAttribute('src') && !document.hidden) {
     const pr = vidEl.play();
     if (pr && pr.catch) pr.catch(() => {});
@@ -246,21 +255,30 @@ let spriteLookIndex = null;
 let spriteDrawn = '';
 let lastCursorAt = 0;
 let curPose = '';
-vidEl.addEventListener('playing', hideSnapWhenReady);
 // 播放失败（文件缺失/包损坏）时把该动作从池里踢掉并回落待机，而不是让形象凭空消失
 const failedActions = new Set();
-vidEl.addEventListener('error', () => {
-  hideSnap();
-  const name = curAnim;
-  if (name && !failedActions.has(name)) {
-    failedActions.add(name);
-    HAS.delete(name);
-    delete animFile[name];
-    delete plusSrc[name];
-    curAnim = '';
-    try { playAnim(ANIM.idle, true); } catch (e) { /* 兜底失败就静默 */ }
-  }
-});
+function bindVideoEvents(el) {
+  el.addEventListener('playing', () => {
+    if (el !== vidEl) return; // 预载中的备用视频不撤快照
+    hideSnapWhenReady();
+    if (typeof refreshSnapCoverAsync === 'function') refreshSnapCoverAsync();
+  });
+  el.addEventListener('error', () => {
+    if (el !== vidEl) return;
+    hideSnap();
+    const name = curAnim;
+    if (name && !failedActions.has(name)) {
+      failedActions.add(name);
+      HAS.delete(name);
+      delete animFile[name];
+      delete plusSrc[name];
+      curAnim = '';
+      try { playAnim(ANIM.idle, true); } catch (e) { /* 兜底失败就静默 */ }
+    }
+  });
+}
+bindVideoEvents(vidElA);
+bindVideoEvents(vidElB);
 petImgEl.addEventListener('animationend', (e) => {
   if (e.animationName === 'posePop') petImgEl.classList.remove('pop');
 });
@@ -268,7 +286,8 @@ petImgEl.addEventListener('animationend', (e) => {
 // 重新可见时再续播当前动作。隐藏状态下继续解码是纯浪费。
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    vidEl.pause();
+    vidElA.pause();
+    vidElB.pause();
     return;
   }
   // 恢复可见时不能无条件 play()：省电待机下应继续保持暂停。

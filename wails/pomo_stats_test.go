@@ -40,3 +40,28 @@ func TestRecordPomodoroIgnoresNonPositive(t *testing.T) {
 		t.Fatalf("non-positive minutes recorded: %#v", s)
 	}
 }
+
+func TestPomoStatsWeekdayFollowsLanguage(t *testing.T) {
+	sets := map[string]map[string]bool{
+		"en": {"Sun": true, "Mon": true, "Tue": true, "Wed": true, "Thu": true, "Fri": true, "Sat": true},
+		"ja": {"日": true, "月": true, "火": true, "水": true, "木": true, "金": true, "土": true},
+		"zh": {"周日": true, "周一": true, "周二": true, "周三": true, "周四": true, "周五": true, "周六": true},
+	}
+	a := &App{state: defaultState()}
+	defer a.setUILang("zh")
+	for lang, want := range sets {
+		a.setUILang(lang)
+		s := a.PomoStats()
+		days, _ := s["days"].([]interface{})
+		if len(days) != 7 {
+			t.Fatalf("%s: days = %d", lang, len(days))
+		}
+		for _, raw := range days {
+			d, _ := raw.(map[string]interface{})
+			w, _ := d["weekday"].(string)
+			if !want[w] {
+				t.Fatalf("%s: weekday %q 不属于该语言标签集", lang, w)
+			}
+		}
+	}
+}

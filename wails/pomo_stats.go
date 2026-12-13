@@ -35,6 +35,19 @@ func (a *App) recordPomodoro(minutes int) {
 	a.saveState()
 }
 
+// weekdayLabels 按当前界面语言返回周标签；统计页的柱状图直接使用。
+// 之前这里硬编码中文，英文/日文界面会混进“周一/周二”。
+func weekdayLabels() [7]string {
+	switch uiLang() {
+	case "en":
+		return [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+	case "ja":
+		return [7]string{"日", "月", "火", "水", "木", "金", "土"}
+	default:
+		return [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	}
+}
+
 // PomoStats 返回今天 / 近 7 天 / 累计的专注分钟数，以及最近 7 天的每日柱状数据。
 func (a *App) PomoStats() map[string]interface{} {
 	byDate := map[string]float64{}
@@ -55,7 +68,7 @@ func (a *App) PomoStats() map[string]interface{} {
 	}
 
 	now := time.Now()
-	weekdays := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	weekdays := weekdayLabels()
 	days := make([]interface{}, 0, 7)
 	var week float64
 	for i := 6; i >= 0; i-- {
@@ -64,11 +77,12 @@ func (a *App) PomoStats() map[string]interface{} {
 		v := byDate[key]
 		week += v
 		days = append(days, map[string]interface{}{
-			"date":    key,
-			"label":   d.Format("01-02"),
-			"weekday": weekdays[int(d.Weekday())],
-			"minutes": round1(v),
-			"today":   i == 0,
+			"date":         key,
+			"label":        d.Format("01-02"),
+			"weekday":      weekdays[int(d.Weekday())],
+			"weekdayIndex": int(d.Weekday()),
+			"minutes":      round1(v),
+			"today":        i == 0,
 		})
 	}
 	return map[string]interface{}{

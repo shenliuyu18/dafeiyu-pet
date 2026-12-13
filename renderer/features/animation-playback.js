@@ -31,11 +31,16 @@ function startVideo() {
 }
 
 // 切换形象时立即释放解码器与缓冲；只 removeAttribute 不 load() 时，
-// WebView2 何时回收旧视频的缓冲不确定。
+// WebView2 何时回收旧视频的缓冲不确定。双 video 时两个都要释放。
 function releaseVideo() {
-  try { vidEl.pause(); } catch { /* 播放器可能已销毁 */ }
-  vidEl.removeAttribute('src');
-  try { vidEl.load(); } catch { /* 加载器状态异常时忽略 */ }
+  for (const el of [vidElA, vidElB]) {
+    try { el.pause(); } catch { /* 播放器可能已销毁 */ }
+    el.removeAttribute('src');
+    try { el.load(); } catch { /* 加载器状态异常时忽略 */ }
+  }
+  vidElB.classList.remove('active');
+  vidElA.classList.add('active');
+  vidEl = vidElA;
   hideSnap();
 }
 
@@ -43,6 +48,68 @@ function poseForName(name) {
   const ch = charNow();
   if (name && name.startsWith('__pose:')) return name.slice(7);
   return ch.map[name] || pick(ch.fallback);
+}
+
+let videoSwapSeq = 0;
+
+// 双 video 预载：在隐藏元素上加载新动作，等首帧真正可用后再交换可见性，
+// 避免在唯一 <video> 上换源导致解码器重建、画面空白与数百毫秒主线程阻塞。
+// 预载失败或超时回退到原来的单元素换源路径。
+function playAnimDouble(name, src, loop) {
+  const prev = vidEl;
+  const next = prev === vidElA ? vidElB : vidElA;
+  const token = ++videoSwapSeq;
+  let settled = false;
+  next.onended = null;
+  try { next.pause(); } catch { /* ignore */ }
+  next.classList.remove('hide');
+  next.classList.remove('active');
+  next.loop = !!loop;
+
+  const swap = () => {
+    if (settled || token !== videoSwapSeq || curAnim !== name) return;
+    settled = true;
+    next.onended = prev.onended;
+    prev.onended = null;
+    prev.classList.remove('active');
+    next.classList.add('active');
+    try { prev.pause(); } catch { /* ignore */ }
+    vidEl = next;
+    // 看门狗以当前活动元素为准：刚交换时重置观察窗口，避免把预载阶段算成卡帧。
+    vfSeenAt = 0;
+    vfWatchFrom = performance.now();
+    const pr = next.play();
+    if (pr && pr.catch) pr.catch(() => {});
+    hideSnapWhenReady();
+    reportRegionNow(true);
+  };
+
+  const fallback = () => {
+    if (settled || token !== videoSwapSeq || curAnim !== name) return;
+    settled = true;
+    next.classList.remove('active');
+    next.classList.add('hide');
+    prev.classList.add('active');
+    vidEl = prev;
+    prev.loop = !!loop;
+    prev.src = src;
+    startVideo();
+  };
+
+  next.addEventListener('loadeddata', () => {
+    if (token !== videoSwapSeq) return;
+    const pr = next.play();
+    if (pr && pr.catch) pr.catch(() => {});
+    if (typeof next.requestVideoFrameCallback === 'function') {
+      next.requestVideoFrameCallback(() => requestAnimationFrame(swap));
+    } else {
+      requestAnimationFrame(swap);
+    }
+  }, { once: true });
+  next.addEventListener('error', fallback, { once: true });
+  next.src = src;
+  try { next.load(); } catch { /* ignore */ }
+  setTimeout(() => { if (!settled) fallback(); }, 1200);
 }
 
 function playAnim(pool, loop, restart) {
@@ -73,6 +140,10 @@ function playAnim(pool, loop, restart) {
   snapshotFrame();
   vidEl.loop = !!loop;
   const src = animFile[name] || (plusSrc[name] || animDir) + name + '.webm';
+  if (doubleVideoOn() && !document.hidden && !powerIdle) {
+    playAnimDouble(name, src, loop);
+    return;
+  }
   // 换源会让 <video> 立刻变成空白；部分机器上解码器初始化会把渲染线程堵住几百毫秒
   // （实测 raf-gap 889ms、此时 readyState=1 / currentTime=0），同步换源就正好露出空白。
   // 先让浏览器把快照合成出去（下一个任务再换源），空白窗口就被旧帧盖住了。

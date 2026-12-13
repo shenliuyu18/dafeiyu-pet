@@ -1,6 +1,6 @@
-/* 可选：用 Ed25519 私钥给 SHA256SUMS.txt 签名。
+/* 用 Ed25519 私钥给 SHA256SUMS.txt 签名。
  * 私钥通过环境变量 UPDATE_SIGNING_KEY 传入：PEM 文本的 base64（PKCS#8）。
- * 未配置时直接跳过，不阻断发布。
+ * 签名是发布硬门禁：未配置私钥时直接失败，避免发布没有独立信任根的安装包。
  */
 const fs = require('fs');
 const crypto = require('crypto');
@@ -13,8 +13,8 @@ if (!target) {
 
 const raw = (process.env.UPDATE_SIGNING_KEY || '').trim();
 if (!raw) {
-  console.log('[sign-update] 未配置 UPDATE_SIGNING_KEY，跳过签名');
-  process.exit(0);
+  console.error('[sign-update] 未配置 UPDATE_SIGNING_KEY，拒绝发布未签名清单');
+  process.exit(1);
 }
 
 let key;

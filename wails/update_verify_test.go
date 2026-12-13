@@ -60,6 +60,15 @@ func TestPickReleaseAsset(t *testing.T) {
 }
 
 func TestVerifyUpdateFileSHA256(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := updateSigningPubKey
+	updateSigningPubKey = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { updateSigningPubKey = old })
+
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "setup.exe")
 	content := []byte("installer-bytes")
@@ -68,18 +77,23 @@ func TestVerifyUpdateFileSHA256(t *testing.T) {
 	}
 	sum := sha256.Sum256(content)
 	sums := hex.EncodeToString(sum[:]) + "  dafeiyu-pet-1.6.0-setup.exe\n"
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(sums)))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/SHA256SUMS.txt" {
+		switch r.URL.Path {
+		case "/SHA256SUMS.txt":
 			_, _ = w.Write([]byte(sums))
-			return
+		case "/SHA256SUMS.txt.sig":
+			_, _ = w.Write([]byte(sig))
+		default:
+			http.NotFound(w, r)
 		}
-		http.NotFound(w, r)
 	}))
 	defer srv.Close()
 
 	info := map[string]interface{}{
 		"assetName": "dafeiyu-pet-1.6.0-setup.exe",
 		"sumsUrl":   srv.URL + "/SHA256SUMS.txt",
+		"sigUrl":    srv.URL + "/SHA256SUMS.txt.sig",
 	}
 	if err := verifyUpdateFile(dest, info); err != nil {
 		t.Fatalf("valid file rejected: %v", err)
@@ -99,7 +113,22 @@ func TestVerifyUpdateFileSHA256(t *testing.T) {
 	}
 }
 
+func TestVerifyUpdateFileRejectsMissingPubKey(t *testing.T) {
+	old := updateSigningPubKey
+	updateSigningPubKey = ""
+	t.Cleanup(func() { updateSigningPubKey = old })
+
+	err := verifyUpdateFile(filepath.Join(t.TempDir(), "x.exe"), map[string]interface{}{
+		"assetName": "x.exe",
+		"sumsUrl":   "https://github.com/shenliuyu18/dafeiyu-pet/releases/download/v1/SHA256SUMS.txt",
+	})
+	if err == nil || !strings.Contains(err.Error(), "更新公钥") {
+		t.Fatalf("missing pubkey should fail before download, got %v", err)
+	}
+}
+
 func TestVerifyUpdateFileEd25519(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

@@ -11,7 +11,9 @@
   [double]$MaxFirstFrameMs = 780,
   [double]$MaxStoreOpenMs = 150,
   [double]$MaxLongTaskMs = 50,
-  [int]$MaxStateWrites = 1
+  [int]$MaxStateWrites = 1,
+  # A/B 实验：开启前端双 video 预载（--double-video）
+  [switch]$DoubleVideo
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -19,13 +21,13 @@ $base = 'http://127.0.0.1:9336'
 $stateDir = Join-Path $env:APPDATA 'dafeiyu-desktop-pet-isolated'
 $stateFile = Join-Path $stateDir 'dafeiyu-state.json'
 
-function Get-Json($path, $timeout = 5) { try { return Invoke-RestMethod -Uri ($base + $path) -TimeoutSec $timeout } catch { return $null } }
-function Post-Js($js) { Invoke-RestMethod -Uri ($base + '/js') -Method Post -Body $js -TimeoutSec 10 | Out-Null }
+function Get-Json($path, $timeout = 5) { try { return Invoke-RestMethod -Uri ($base + $path) -Headers $script:debugHeaders -TimeoutSec $timeout } catch { return $null } }
+function Post-Js($js) { Invoke-RestMethod -Uri ($base + '/js') -Method Post -Headers $script:debugHeaders -Body $js -TimeoutSec 10 | Out-Null }
 function Wait-Log($pattern, [int]$timeoutMs = 5000) {
   $deadline = (Get-Date).AddMilliseconds($timeoutMs)
   while ((Get-Date) -lt $deadline) {
     try {
-      $s = [string](Invoke-RestMethod -Uri ($base + '/last') -TimeoutSec 2)
+      $s = [string](Invoke-RestMethod -Uri ($base + '/last') -Headers $script:debugHeaders -TimeoutSec 2)
       if ($s -match $pattern) { return $s }
     } catch {}
     Start-Sleep -Milliseconds 100
@@ -95,8 +97,23 @@ if (-not (Test-Path $Exe)) { throw "找不到可执行文件：$Exe" }
 Get-Process dafeiyu-perf, dafeiyu-isolated -ErrorAction SilentlyContinue | Stop-Process -Force
 if (Test-Path $stateDir) { Remove-Item $stateDir -Recurse -Force }
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$p = Start-Process -FilePath $Exe -ArgumentList '--isolated', '--dev-debug' -PassThru
+$tokenFile = Join-Path $env:TEMP 'dafeiyu-debug-token-9336.txt'
+# 清掉上一次运行留下的 token，避免读到旧值后请求 403。
+Remove-Item $tokenFile -ErrorAction SilentlyContinue
+$appArgs = @('--isolated', '--dev-debug')
+if ($DoubleVideo) { $appArgs += '--double-video' }
+$p = Start-Process -FilePath $Exe -ArgumentList $appArgs -PassThru
 try {
+  # 调试桥要求 token：启动后读取应用写出的临时文件（最多等 10 秒）。
+  $script:debugHeaders = @{}
+  for ($i = 0; $i -lt 100; $i++) {
+    if (Test-Path $tokenFile) {
+      $debugToken = (Get-Content $tokenFile -Raw -ErrorAction SilentlyContinue).Trim()
+      if ($debugToken) { $script:debugHeaders = @{ 'X-Pet-Debug-Token' = $debugToken }; break }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not $script:debugHeaders.ContainsKey('X-Pet-Debug-Token')) { throw "调试桥 token 未生成：$tokenFile" }
   $ready = $null
   for ($i = 0; $i -lt 300; $i++) {
     Start-Sleep -Milliseconds 100
@@ -187,6 +204,6 @@ try {
   Write-Host '[perf] 性能预算通过'
 }
 finally {
-  if ($p -and -not $p.HasExited) { Invoke-RestMethod -Uri ($base + '/quit') -TimeoutSec 5 -ErrorAction SilentlyContinue | Out-Null; Start-Sleep -Seconds 2; Get-Process -Id $p.Id -ErrorAction SilentlyContinue | Stop-Process -Force }
+  if ($p -and -not $p.HasExited) { Invoke-RestMethod -Uri ($base + '/quit') -Headers $script:debugHeaders -TimeoutSec 5 -ErrorAction SilentlyContinue | Out-Null; Start-Sleep -Seconds 2; Get-Process -Id $p.Id -ErrorAction SilentlyContinue | Stop-Process -Force }
   if (Test-Path $stateDir) { Remove-Item $stateDir -Recurse -Force -ErrorAction SilentlyContinue }
 }

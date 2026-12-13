@@ -45,7 +45,9 @@ func TestValidChar(t *testing.T) {
 }
 
 func TestFetchCatalogSelectsLite(t *testing.T) {
-	const body = `{"packs":[{"id":"gemini","url":"full.zip","zipBytes":100,"liteUrl":"lite.zip","liteZipBytes":40}]}`
+	const full = "https://github.com/shenliuyu18/dafeiyu-pet-assets/releases/download/v1/full.zip"
+	const lite = "https://github.com/shenliuyu18/dafeiyu-pet-assets/releases/download/v1/lite.zip"
+	body := fmt.Sprintf(`{"packs":[{"id":"gemini","url":%q,"zipBytes":100,"liteUrl":%q,"liteZipBytes":40}]}`, full, lite)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(body))
 	}))
@@ -55,14 +57,14 @@ func TestFetchCatalogSelectsLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(packs) != 1 || packs[0].URL != "lite.zip" || packs[0].ZipBytes != 40 {
+	if len(packs) != 1 || packs[0].URL != lite || packs[0].ZipBytes != 40 {
 		t.Fatalf("lite catalog not applied: %+v", packs)
 	}
 	packs, err = fetchCharacterCatalog(srv.URL, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if packs[0].URL != "full.zip" || packs[0].ZipBytes != 100 {
+	if packs[0].URL != full || packs[0].ZipBytes != 100 {
 		t.Fatalf("full catalog changed: %+v", packs[0])
 	}
 }
@@ -312,6 +314,7 @@ func TestDownloadAndInstallRejectsOversizedChunkedZip(t *testing.T) {
 }
 
 func TestInstallCharacterSerializesSameID(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	t.Setenv("APPDATA", t.TempDir())
 	a := &App{}
 	const id = "my_pet-1"
@@ -390,6 +393,7 @@ func TestInstallCharacterSerializesSameID(t *testing.T) {
 }
 
 func TestCharacterOperationsWaitForInstall(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	const id = "my_pet-1"
 	files := validPackFiles("", testManifest(id))
 	importZip := filepath.Join(t.TempDir(), "import.zip")
@@ -542,6 +546,7 @@ func TestExtractPackKeepsOldPackWhenRollbackRenameFails(t *testing.T) {
 }
 
 func TestInstallCharacterRoundTripsDialogue(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	tmp := t.TempDir()
 	t.Setenv("APPDATA", tmp)
 	a := &App{}

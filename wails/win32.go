@@ -643,12 +643,14 @@ func (a *App) cursorLoop() {
 		// WS_EX_TRANSPARENT 又加回来，只按「状态变化」切换会让桌宠卡在“点不到”。
 		// setClickThrough 内部先读样式、已一致就直接返回，开销只有一次 GetWindowLong。
 		a.setClickThrough(!want)
-		if p.X != lastX || p.Y != lastY {
+		moved := p.X != lastX || p.Y != lastY
+		if moved {
 			lastX, lastY = p.X, p.Y
 			a.emit("cursor", map[string]interface{}{"x": cx, "y": cy, "over": over})
 		}
 		// 光标在桌宠附近、正在拖拽或开着面板时才需要高频率（16ms）；
-		// 远离时 100ms 足够——点击穿透判定 100ms 的延迟对用户无感，空闲唤醒次数降到约 1/6。
+		// 移动中 100ms 足够；光标静止且远离桌宠时降到 250ms，
+		// 进一步减少空闲唤醒（点击穿透判定的亚秒延迟对用户仍无感）。
 		sleep := 100 * time.Millisecond
 		near := false
 		if init && hit.W > 0 && hit.H > 0 {
@@ -656,6 +658,8 @@ func (a *App) cursorLoop() {
 		}
 		if drag || panel || over || near {
 			sleep = 16 * time.Millisecond
+		} else if !moved {
+			sleep = 250 * time.Millisecond
 		}
 		time.Sleep(sleep)
 	}
@@ -729,6 +733,38 @@ func (a *App) windowVisible() bool {
 	}
 	r, _, _ := procIsWindowVisible.Call(h)
 	return r != 0
+}
+
+var procShellExecuteW = shell32.NewProc("ShellExecuteW")
+
+const swShowNormal = 1
+
+// shellOpenPath 用 ShellExecuteW 以 "open" 动词打开文件/快捷方式。
+// 不经过 cmd.exe，路径里的空格、&、% 不会被当成命令分隔符或变量展开。
+// 返回值 <= 32 是 ShellExecute 的失败约定。
+func shellOpenPath(path string) error {
+	verb, err := syscall.UTF16PtrFromString("open")
+	if err != nil {
+		return err
+	}
+	file, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	r, _, callErr := procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(verb)),
+		uintptr(unsafe.Pointer(file)),
+		0, 0,
+		swShowNormal,
+	)
+	if r > 32 {
+		return nil
+	}
+	if callErr != nil && callErr != syscall.Errno(0) {
+		return callErr
+	}
+	return fmt.Errorf("ShellExecuteW 失败（返回 %d）", r)
 }
 
 func hiddenProcAttr() *syscall.SysProcAttr {

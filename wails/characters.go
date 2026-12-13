@@ -308,9 +308,14 @@ func (a *App) InstallCharacter(id, url string) error {
 	if id == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
 		return errors.New("非法的形象 id")
 	}
+	canonical := stripMirror(strings.TrimSpace(url))
+	// 目录里的下载地址只允许 GitHub（或本地镜像前缀已剥掉的 GitHub 地址）；
+	// 不接受前端/目录传入的任意 URL，避免被当成 SSRF/任意 zip 下载入口。
+	if !isGitHubURL(canonical) && !(allowLoopbackDownloads && loopbackURL(canonical)) {
+		return errors.New("只允许从 GitHub 下载形象包")
+	}
 	unlock := a.lockCharacter(id)
 	defer unlock()
-	canonical := stripMirror(url)
 	var lastErr error
 	for _, prefix := range rankMirrors(canonical) {
 		if err := a.downloadAndInstall(id, prefix+canonical); err != nil {
@@ -1276,8 +1281,15 @@ func fetchCatalogOnce(ctx context.Context, u string, lite bool) ([]CatalogPack, 
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, err
 	}
-	for i := range doc.Packs {
-		doc.Packs[i] = packForVariant(doc.Packs[i], lite)
+	packs := make([]CatalogPack, 0, len(doc.Packs))
+	for _, p := range doc.Packs {
+		p = packForVariant(p, lite)
+		// 目录来自第三方 JSON；只保留当前变体实际下载地址在 GitHub 上的包，
+		// 防止目录被替换后把用户引到内网或任意 zip。
+		if !isGitHubURL(p.URL) {
+			continue
+		}
+		packs = append(packs, p)
 	}
-	return doc.Packs, nil
+	return packs, nil
 }

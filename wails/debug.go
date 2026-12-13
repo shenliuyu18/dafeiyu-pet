@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,9 +18,13 @@ import (
 )
 
 // 仅 --dev-debug 启用的本机调试桥：POST /js 执行页面 JS；JS 可用 App.DebugLog 回传。
+// 所有请求必须带 X-Pet-Debug-Token，且 Host 必须严格等于 127.0.0.1:<port>，
+// 防止任意网页通过 no-cors POST / DNS rebinding 直接驱动本机代码执行。
 var (
-	debugMu   sync.Mutex
-	debugLast string
+	debugMu    sync.Mutex
+	debugLast  string
+	debugPort  int
+	debugToken string
 )
 
 func (a *App) DebugLog(msg string) {
@@ -34,7 +39,27 @@ func (a *App) DebugLog(msg string) {
 	}
 }
 
+// debugRequestAllowed 校验 Host 与 token；调试桥所有路由共用。
+func debugRequestAllowed(r *http.Request) bool {
+	if debugToken == "" {
+		return false
+	}
+	if r.Host != fmt.Sprintf("127.0.0.1:%d", debugPort) {
+		return false
+	}
+	got := r.Header.Get("X-Pet-Debug-Token")
+	return subtle.ConstantTimeCompare([]byte(got), []byte(debugToken)) == 1
+}
+
 func startDebugServer(a *App) {
+	debugPort = 9336 + instanceSlot - 1
+	debugToken = newToken()
+	tokenPath := filepath.Join(os.TempDir(), fmt.Sprintf("dafeiyu-debug-token-%d.txt", debugPort))
+	if err := os.WriteFile(tokenPath, []byte(debugToken), 0o600); err != nil {
+		crashLog("debug", "写 token 文件失败："+err.Error())
+		return
+	}
+	crashLog("debug", "token 文件："+tokenPath)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/state", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(a.DebugState())
@@ -42,6 +67,10 @@ func startDebugServer(a *App) {
 		w.Write(b)
 	})
 	mux.HandleFunc("/js", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if a.ctx == nil {
 			http.Error(w, "no context", 503)
@@ -178,6 +207,14 @@ func startDebugServer(a *App) {
 		a.Quit()
 		w.Write([]byte("bye"))
 	})
-	port := 9336 + instanceSlot - 1
-	_ = http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", port), mux)
+	guard := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !debugRequestAllowed(r) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	_ = http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", debugPort), guard(mux))
 }

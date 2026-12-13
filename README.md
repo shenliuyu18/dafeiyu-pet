@@ -169,7 +169,7 @@ npm run test:frontend     # 前端纯逻辑单元测试（node:test，无额外�
 
 做真机性能验证时可以用 `--isolated`：它会使用独立的状态目录（`dafeiyu-desktop-pet-isolated`）、单实例与窗口类名，并能和本机已安装版本同时运行，不会改动正式设置、开机自启或更新。
 
-带 `--dev-debug` 启动会额外开一个只监听本机 `127.0.0.1:9336` 的调试桥：`/state` 看窗口/Region 状态、`/mem` 看堆与素材统计、`/fullscreen` 看避让判定与最近 40 次判定记录、`/ledger` 看账单诊断（加 `?refresh=1` 立即重查）、`/js` 直接往页面里注入 JS，排查交互问题很方便。
+带 `--dev-debug` 启动会额外开一个只监听本机 `127.0.0.1:9336` 的调试桥：`/state` 看窗口/Region 状态、`/mem` 看堆与素材统计、`/fullscreen` 看避让判定与最近 40 次判定记录、`/ledger` 看账单诊断（加 `?refresh=1` 立即重查）、`/js` 直接往页面里注入 JS，排查交互问题很方便。调试桥现在要求 `X-Pet-Debug-Token`（启动时写到 `%TEMP%\dafeiyu-debug-token-9336.txt`）且 Host 必须为 `127.0.0.1:9336`；`perf-check.ps1` 会自动读取该文件，`/js` 仅接受 POST。带 `--double-video` 启动会开启 A/B 双 video 预载实验（默认关闭，仅用于对比动作切换卡顿与内存）。
 
 仓库自带 GitHub Actions：push / PR 会跑版本号一致性检查、脚本语法、gofmt、`go vet`、`go test` 与编译校验；打 `v*` tag 会自动构建完整版与 Lite 版、生成 `SHA256SUMS.txt` 并创建 Release（发布前先把 `package.json` 的版本改好，tag 与它不一致会直接失败）。手动触发 Release 时需要填写完整 tag；带 `-` 的 tag 会自动标记为预发布。
 
@@ -181,7 +181,7 @@ npm run test:frontend     # 前端纯逻辑单元测试（node:test，无额外�
 - 发布资产命名为 `dafeiyu-pet-<正式版本>-setup.exe` / `dafeiyu-pet-lite-<正式版本>-setup.exe`，更新检查会按 `setup.exe` 后缀和 lite 标识选择对应版本。
 - **版本号约定**：版本号在 `package.json` 中维护，发布时同步 CHANGELOG / README / 安装包名。Wails 的 Windows 文件版本使用数字段（如 `1.5.3.0`），应用内关于页与更新检查使用完整版本号。
 - **更新包校验**：客户端下载安装包后强制校验 `SHA256SUMS.txt`，哈希不符会删除文件并拒绝执行；清单缺失时自动更新停用，只能手动下载。下载与安装都走同一套校验。
-- **可选签名**：配置仓库 Secrets `UPDATE_SIGNING_KEY`（Ed25519 私钥 PEM 的 base64）与 `UPDATE_SIGNING_PUBKEY`（公钥原始 32 字节的 base64）后，CI 会生成 `SHA256SUMS.txt.sig` 并在构建时注入公钥；客户端验签失败会拒绝更新。密钥对用 `node tools/update-keys.js` 生成，私钥只放 Secrets。
+- **必要签名**：发布前必须配置仓库 Secrets `UPDATE_SIGNING_KEY`（Ed25519 私钥 PEM 的 base64）与 `UPDATE_SIGNING_PUBKEY`（公钥原始 32 字节的 base64），CI 会生成 `SHA256SUMS.txt.sig` 并在构建时注入公钥；缺少任一项时 release 直接失败。客户端未内置公钥会停用自动更新（只能手动下载），验签失败会拒绝更新。密钥对用 `node tools/update-keys.js` 生成，私钥只放 Secrets。
 
 ## 目录结构
 

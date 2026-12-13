@@ -1,5 +1,9 @@
 name: CI
 
+# 只读权限：CI 不需要写仓库内容（发布由 release.yml 单独授权）。
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]

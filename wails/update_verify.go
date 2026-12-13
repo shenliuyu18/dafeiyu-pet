@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,8 +17,51 @@ import (
 )
 
 // updateSigningPubKey 由发版构建通过 -ldflags "-X main.updateSigningPubKey=<base64>" 注入。
-// 未配置时仍强制 SHA256，只是跳过签名校验；配置后签名缺失或无效都会拒绝安装。
+// 未注入时客户端会停用自动更新（只允许手动下载），避免只靠同一发布源里的 SHA256 清单。
 var updateSigningPubKey = ""
+
+// 更新链路只允许这些域名；gh-proxy 仅用于安装包加速。
+var updateAllowedHosts = map[string]bool{
+	"github.com":                    true,
+	"api.github.com":                true,
+	"objects.githubusercontent.com": true,
+	"raw.githubusercontent.com":     true,
+	"gh-proxy.org":                  true,
+}
+
+// allowLoopbackDownloads 仅单测使用：允许 http://127.0.0.1，便于 httptest。
+var allowLoopbackDownloads bool
+
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil || u.Scheme != "http" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "127.0.0.1" || h == "localhost"
+}
+
+func allowedUpdateURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if u.Scheme == "https" && updateAllowedHosts[host] {
+		return true
+	}
+	return allowLoopbackDownloads && loopbackURL(raw)
+}
+
+func updateRedirectAllowed(req *http.Request, via []*http.Request) error {
+	if len(via) >= 3 {
+		return errors.New("重定向次数过多")
+	}
+	if !allowedUpdateURL(req.URL.String()) {
+		return errors.New("重定向地址不在白名单")
+	}
+	return nil
+}
 
 const updateSumsMaxBytes = 256 << 10
 
@@ -69,13 +113,16 @@ func fileSHA256(path string) (string, error) {
 }
 
 func fetchUpdateBytes(rawURL string) ([]byte, error) {
+	if !allowedUpdateURL(rawURL) {
+		return nil, errors.New("校验文件地址不在白名单")
+	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, errors.New("校验文件地址无效")
 	}
 	req.Header.Set("User-Agent", "dafeiyu-pet")
 	req.Header.Set("Cache-Control", "no-cache")
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: updateRedirectAllowed}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("下载校验文件失败：%w", err)
@@ -111,6 +158,9 @@ func shortHash(h string) string {
 // 2) 比对安装包 SHA256；
 // 3) 若构建时注入了公钥，再验证清单的 Ed25519 签名。
 func verifyUpdateFile(dest string, info map[string]interface{}) error {
+	if updateSigningPubKey == "" {
+		return updateErr("HASH", "此构建未内置更新公钥，已停用自动更新（请手动下载）")
+	}
 	sumsURL := strv(info["sumsUrl"], "")
 	if sumsURL == "" {
 		return updateErr("MISMATCH", "发布缺少 SHA256SUMS.txt，已拒绝自动更新（可手动下载）")

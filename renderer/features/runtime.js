@@ -41,6 +41,42 @@ function snapshotFrame() {
   drawSnapFrame(true);
 }
 
+// 异步刷新“封面帧”：createImageBitmap 不会像 drawImage 那样把主线程卡在
+// 视频帧回读上。只在替换/异常时调用，健康播放期间不再每 3 秒无条件拷贝。
+let snapRefreshAt = 0;
+let snapRefreshBusy = false;
+function refreshSnapCoverAsync() {
+  if (!petSnap || document.hidden || snapRefreshBusy) return;
+  const now = performance.now();
+  if (now - snapRefreshAt < 1000) return;
+  snapRefreshAt = now;
+  if (typeof createImageBitmap !== 'function' || typeof vidEl.requestVideoFrameCallback !== 'function') {
+    drawSnapFrame(false);
+    return;
+  }
+  if (!vidEl.videoWidth || vidEl.readyState < 2) return;
+  snapRefreshBusy = true;
+  createImageBitmap(vidEl).then((bmp) => {
+    if (!petSnap) {
+      bmp.close();
+      snapRefreshBusy = false;
+      return;
+    }
+    if (petSnap.width !== bmp.width || petSnap.height !== bmp.height) {
+      petSnap.width = bmp.width;
+      petSnap.height = bmp.height;
+    }
+    snapCtx.clearRect(0, 0, petSnap.width, petSnap.height);
+    snapCtx.drawImage(bmp, 0, 0);
+    bmp.close();
+    snapDrawn = true;
+    snapRefreshBusy = false;
+  }).catch(() => {
+    snapRefreshBusy = false;
+    drawSnapFrame(false);
+  });
+}
+
 // 媒体管线被 Chromium 重置（readyState 掉回 1、currentTime 归零）时，先把最近一帧垫上去，
 // 等新帧出来再撤；不这么做就是整块空白，用户看到的就是「桌宠消失」。
 function showSnapCover() {
@@ -146,37 +182,51 @@ let vfSeenAt = 0;
 let vfWatchFrom = 0;
 let vfCheckAt = 0;
 let reloadAt = 0;
-let coverAt = 0;
 let vfLastFrames = -1;
 let snapWaitFrame = false;
 let stallInited = false;
 function initStallWatch() {
   if (stallInited) return;
   stallInited = true;
-  if (typeof vidEl.requestVideoFrameCallback === 'function') {
+  const videos = [vidElA, vidElB].filter(Boolean);
+  for (const el of videos) {
+    if (typeof el.requestVideoFrameCallback !== 'function') continue;
     const onFrame = (now, meta) => {
-      vfSeenAt = performance.now();
-      stallRepairCount = 0; // 有新帧就说明解码器活着，重置自愈配额
-      vfLastFrames = meta && typeof meta.presentedFrames === 'number' ? meta.presentedFrames : -1;
-      // 自愈后用快照垫住画面，等真的出了新帧再撤掉；一直不出帧就保留旧画面，别空着
-      if (snapWaitFrame) {
-        snapWaitFrame = false;
-        hideSnap();
+      if (el === vidEl) {
+        vfSeenAt = performance.now();
+        stallRepairCount = 0; // 有新帧就说明解码器活着，重置自愈配额
+        vfLastFrames = meta && typeof meta.presentedFrames === 'number' ? meta.presentedFrames : -1;
+        // 自愈后用快照垫住画面，等真的出了新帧再撤掉；一直不出帧就保留旧画面，别空着
+        if (snapWaitFrame) {
+          snapWaitFrame = false;
+          hideSnap();
+        }
       }
-      try { vidEl.requestVideoFrameCallback(onFrame); } catch { /* ignore */ }
+      try { el.requestVideoFrameCallback(onFrame); } catch { /* ignore */ }
     };
-    try { vidEl.requestVideoFrameCallback(onFrame); } catch { /* ignore */ }
+    try { el.requestVideoFrameCallback(onFrame); } catch { /* ignore */ }
   }
-  vidEl.addEventListener('loadstart', () => { vfSeenAt = 0; vfWatchFrom = performance.now(); });
-  vidEl.addEventListener('play', () => { if (!vfSeenAt) vfWatchFrom = performance.now(); });
-  // 媒体层被重置/出错时留下现场。换源本身也会触发 emptied/stalled，这类不算异常。
-  for (const ev of ['emptied', 'error', 'stalled']) {
-    vidEl.addEventListener(ev, () => {
-      const srcAt = window.__lastSrcAt || 0;
-      if (srcAt && performance.now() - srcAt < 3000) return;
-      const name = String(vidEl.currentSrc || vidEl.getAttribute('src') || '').split('/').pop();
-      reportVisualStall('media-' + ev, `rs=${vidEl.readyState} ct=${(vidEl.currentTime * 1000).toFixed(0)} anim=${curAnim} file=${name}`);
+  for (const el of videos) {
+    el.addEventListener('loadstart', () => {
+      if (el !== vidEl) return;
+      vfSeenAt = 0;
+      vfWatchFrom = performance.now();
     });
+    el.addEventListener('play', () => {
+      if (el !== vidEl) return;
+      if (!vfSeenAt) vfWatchFrom = performance.now();
+    });
+    // 媒体层被重置/出错时留下现场。换源本身也会触发 emptied/stalled，这类不算异常；
+    // 预载中的备用元素同样不算。
+    for (const ev of ['emptied', 'error', 'stalled']) {
+      el.addEventListener(ev, () => {
+        if (el !== vidEl) return;
+        const srcAt = window.__lastSrcAt || 0;
+        if (srcAt && performance.now() - srcAt < 3000) return;
+        const name = String(el.currentSrc || el.getAttribute('src') || '').split('/').pop();
+        reportVisualStall('media-' + ev, `rs=${el.readyState} ct=${(el.currentTime * 1000).toFixed(0)} anim=${curAnim} file=${name}`);
+      });
+    }
   }
   setInterval(() => {
     const now = performance.now();
@@ -220,11 +270,8 @@ function initStallWatch() {
       vfSeenAt = now;
       return;
     }
-    // 顺便刷新封面画布（不显示）：媒体被重置时可以立刻垫上最近一帧
-    if (petSnap && petSnap.classList.contains('hide') && now - coverAt > 3000) {
-      coverAt = now;
-      drawSnapFrame(false);
-    }
+    // 封面帧改为在 playing / 异常事件里异步刷新，健康播放期间不再每 3 秒
+    // 同步 drawImage 回读视频帧（那会占用主线程与 GPU 同步时间）。
     const since = vfSeenAt || vfWatchFrom;
     if (!since) {
       vfWatchFrom = now;

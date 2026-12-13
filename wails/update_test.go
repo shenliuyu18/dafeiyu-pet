@@ -337,6 +337,7 @@ func TestUpdateEarlyReturnsReleaseOccupancy(t *testing.T) {
 }
 
 func TestAutomaticUpdateFailureReleasesSharedOccupancy(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)

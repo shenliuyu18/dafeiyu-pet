@@ -146,10 +146,21 @@ body.pet-ready #pet {
   height: 100%;
 }
 
-#petVid {
+#petVid,
+#petVidB {
   display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 100%;
   height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#petVid.active,
+#petVidB.active {
+  opacity: 1;
 }
 
 /* 省电待机：视频暂停后仍保留一点呼吸感。
@@ -176,6 +187,7 @@ body.pet-ready #pet {
 
 #petImg.hide,
 #petVid.hide,
+#petVidB.hide,
 #petSprite.hide {
   display: none;
 }
@@ -329,7 +341,8 @@ body.pet-ready #pet {
   }
 }
 
-.hungry #petVid {
+.hungry #petVid,
+.hungry #petVidB {
   filter: saturate(0.7) brightness(0.95);
 }
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	dbg "runtime/debug"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // Version 由 tools/wails-build.js 按 package.json 同步；开发期用测试版号，发布时用正式版号。
@@ -30,6 +30,9 @@ var Variant = "full"
 // isolatedMode 由 --isolated 开启：独立状态目录 / 单实例 / 窗口类名，
 // 方便开发时和本机已安装版本同时运行、做真机性能与交互验证。
 var isolatedMode bool
+
+// doubleVideoFlag 由 --double-video 开启前端 A/B 双 video 预载实验。
+var doubleVideoFlag bool
 
 func isLite() bool { return Variant == "lite" }
 
@@ -167,7 +170,10 @@ type App struct {
 }
 
 func main() {
+	// Go 堆软上限：存活堆接近上限时 GC 会更积极；WebView2 内存不计入此项。
+	dbg.SetMemoryLimit(384 << 20)
 	isolatedMode = hasArg("--isolated")
+	doubleVideoFlag = hasArg("--double-video")
 	if hasArg("--resume-restart-helper") {
 		runResumeRestartHelper()
 		return
@@ -315,13 +321,18 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(5 * time.Minute)
 		defer t.Stop()
+		memTick := 0
 		for range t.C {
 			if a.ledgerOn() && instanceIsLeader {
 				a.refreshUsage()
 			}
 			a.trayRefresh()
-			// 顺带把闲置期间攒下的临时缓冲还回系统（素材服务、视频解码中转）
-			a.releaseMemory()
+			// FreeOSMemory 会触发完整 GC + 归还内存，频率压到 30 分钟一次；
+			// WebView2 工作集回收自身有 300MB 阈值与最小间隔，不会因此变激进。
+			memTick++
+			if memTick%6 == 0 {
+				a.releaseMemory()
+			}
 		}
 	}()
 	// 副实例每 75 秒重读一次主实例写的缓存：不依赖主实例的广播也能跟上，
@@ -337,7 +348,8 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}()
 	// 启动时首读素材会产生一次性缓冲，密集回收几次把启动尖峰压下去：
-	// 实测启动 10 秒内峰值 ~790MB，回收后回落到 ~60MB
+	// 实测启动 10 秒内峰值 ~790MB，回收后回落到 ~60MB。
+	// 这里保留原有节奏：启动阶段以压内存为主，后续常驻期才降到 30 分钟一次。
 	go func() {
 		for _, d := range []time.Duration{6 * time.Second, 6 * time.Second, 8 * time.Second} {
 			time.Sleep(d)
@@ -391,7 +403,13 @@ func hasArg(want string) bool {
 	return false
 }
 
-func (a *App) domReady(ctx context.Context) {}
+func (a *App) domReady(ctx context.Context) {
+	if doubleVideoFlag {
+		// 页面已就绪，开启前端 A/B 双 video 预载（默认关闭，仅实验/性能验证）。
+		runtime.WindowExecJS(ctx, "window.__doubleVideo = true")
+		crashLog("double-video", "enabled")
+	}
+}
 
 func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Lock()
@@ -573,22 +591,53 @@ func (a *App) getBool(key string, def bool) bool {
 
 func (a *App) ledgerOn() bool { return a.getBool("ledger", true) }
 
+// launchAppValueOK 只允许 .exe / .lnk，拒绝 UNC、过长路径与脚本文件。
+// 保存设置时不要求文件已存在（导入的设置可能在另一台机器上才有效）。
+func launchAppValueOK(p string) bool {
+	if p == "" {
+		return true
+	}
+	if len(p) > 1024 || strings.HasPrefix(p, `\\`) {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	return ext == ".exe" || ext == ".lnk"
+}
+
+// launchAppRunnable 在真正启动前再确认文件存在且为常规文件。
+func launchAppRunnable(p string) bool {
+	if p == "" || !launchAppValueOK(p) {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
 func (a *App) launchLinkedApp() {
 	p := strings.TrimSpace(a.getString("launchApp", ""))
-	if p == "" {
+	if !launchAppRunnable(p) {
 		return
 	}
-	if _, err := os.Stat(p); err != nil {
-		return
+	// 用 ShellExecuteW 打开：按文件关联处理 .exe/.lnk，不经过 cmd 解析，
+	// 路径里的空格、&、% 不会被当成命令分隔符或变量展开。
+	if err := shellOpenPath(p); err != nil {
+		crashLog("launch-app", err.Error())
 	}
-	cmd := exec.Command("cmd.exe", "/c", "start", "", p)
-	cmd.SysProcAttr = hiddenProcAttr()
-	_ = cmd.Start()
 }
 
 // ---------------- 设置/统计接口 ----------------
 
+const (
+	maxBoxesJSONBytes = 64 << 10
+	maxRegionBoxes    = 64
+)
+
 func (a *App) ReportPos(x, y, s float64, boxesJSON string, force bool) {
+	// 前端每次只会上报个位数命中框；超长/超量输入直接忽略，避免被异常脚本
+	// 用超大 JSON 拖住 Unmarshal 与 SetWindowRgn。位置/缩放仍照常更新。
+	if len(boxesJSON) > maxBoxesJSONBytes {
+		boxesJSON = ""
+	}
 	a.mu.Lock()
 	// 前端每 50~100ms 上报一次；桌宠静止时位置和命中框完全不变，
 	// 这种上报直接丢掉，省掉每秒二十次 JSON 解析与 SetWindowRgn（GDI 区域反复创建）。
@@ -602,7 +651,9 @@ func (a *App) ReportPos(x, y, s float64, boxesJSON string, force bool) {
 	a.lastBoxes = boxesJSON
 	var boxes []RegionBox
 	if boxesJSON != "" {
-		_ = json.Unmarshal([]byte(boxesJSON), &boxes)
+		if err := json.Unmarshal([]byte(boxesJSON), &boxes); err != nil || len(boxes) > maxRegionBoxes {
+			boxes = nil
+		}
 	}
 	a.petX, a.petY = x, y
 	if s > 0 {
@@ -793,10 +844,10 @@ func (a *App) SaveSettings(raw string) {
 	}
 	if v, ok := apply("launchApp"); ok {
 		if str, ok := v.(string); ok {
-			if len(str) > 1024 {
-				str = str[:1024]
+			str = strings.TrimSpace(str)
+			if launchAppValueOK(str) {
+				a.state["launchApp"] = str
 			}
-			a.state["launchApp"] = str
 		}
 	}
 	if v, ok := apply("ledgerSource"); ok {

@@ -55,6 +55,7 @@ func TestFetchLatestReleaseReusesETag(t *testing.T) {
 }
 
 func TestDownloadResumesFromPart(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	content := bytes.Repeat([]byte("0123456789abcdef"), 128*1024) // 2MB
 	var mu sync.Mutex
 	first := true
@@ -120,6 +121,7 @@ func TestDownloadResumesFromPart(t *testing.T) {
 }
 
 func TestDownloadFallsBackWhenRangeIgnored(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	content := bytes.Repeat([]byte("abc"), 300000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 故意忽略 Range，总是整包返回
@@ -156,6 +158,7 @@ func TestUpdatePartName(t *testing.T) {
 }
 
 func TestDownloadWithFallbackRetriesDirectOnNetworkError(t *testing.T) {
+	allowLoopbackDownloadsForTest(t)
 	payload := bytes.Repeat([]byte("A"), 2048)
 	directHits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

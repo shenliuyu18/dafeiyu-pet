@@ -281,6 +281,17 @@ func (a *App) CheckUpdate() map[string]interface{} {
 	assetName, assetURL := pickUpdateAsset(assets, isLite())
 	_, sumsURL := pickReleaseAsset(assets, "SHA256SUMS.txt")
 	_, sigURL := pickReleaseAsset(assets, "SHA256SUMS.txt.sig")
+	// Release JSON 里的地址同样按白名单过滤：只接受 GitHub / 加速代理，
+	// 避免数据源被替换后把下载引到内网或任意可执行文件。
+	if assetURL != "" && !allowedUpdateURL(assetURL) {
+		assetName, assetURL = "", ""
+	}
+	if sumsURL != "" && !allowedUpdateURL(sumsURL) {
+		sumsURL = ""
+	}
+	if sigURL != "" && !allowedUpdateURL(sigURL) {
+		sigURL = ""
+	}
 	has := cmpVersion(tag, cur) > 0
 	out := map[string]interface{}{
 		"current": cur, "latest": tag, "hasUpdate": has,
@@ -298,6 +309,11 @@ func (a *App) CheckUpdate() map[string]interface{} {
 	if has && sumsURL == "" {
 		out["hasUpdate"] = false
 		out["error"] = t3("最新版本缺少 SHA256SUMS.txt，已停用自动更新（可在 Releases 手动下载）", "The latest version is missing SHA256SUMS.txt, so auto-update is disabled (download manually from Releases)", "最新版に SHA256SUMS.txt がないため自動更新を停止しました（Releases から手動でダウンロードできます）")
+	}
+	// 没有内置公钥的构建无法建立独立于发布源的信任根，自动更新整体停用。
+	if has && updateSigningPubKey == "" {
+		out["hasUpdate"] = false
+		out["error"] = t3("此构建未内置更新公钥，已停用自动更新（可在 Releases 手动下载）", "This build has no update signing public key, so auto-update is disabled (download manually from Releases)", "このビルドには更新署名の公開鍵が含まれていないため、自動更新は無効です（Releases から手動でダウンロードしてください）")
 	}
 	if strv(out["error"], "") == "" {
 		a.mu.Lock()
@@ -425,6 +441,9 @@ func downloadTo(url, dest, part string, onProgress func(received, total int64)) 
 }
 
 func downloadToOnce(url, dest, part string, onProgress func(received, total int64), allowRetry bool) error {
+	if !allowedUpdateURL(url) {
+		return updateErr("NETWORK", "%s", t3("下载地址不在白名单", "Download URL is not allowed", "ダウンロード URL が許可されていません"))
+	}
 	var offset int64
 	if st, err := os.Stat(part); err == nil && st.Mode().IsRegular() {
 		offset = st.Size()
@@ -443,7 +462,7 @@ func downloadToOnce(url, dest, part string, onProgress func(received, total int6
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
-	client := &http.Client{Timeout: 30 * time.Minute}
+	client := &http.Client{Timeout: 30 * time.Minute, CheckRedirect: updateRedirectAllowed}
 	res, err := client.Do(req)
 	if err != nil {
 		return updateErr("NETWORK", "%s", t3("网络请求失败", "Network request failed", "ネットワーク接続に失敗しました"))

@@ -13,6 +13,8 @@ import (
 const (
 	maxWordLines = 20
 	maxWordRunes = 40
+	// 自定义文字是 JSON 数组，解析前先限制原始请求体，避免超大输入占满内存。
+	maxWordsRawBytes = 64 << 10
 )
 
 type wordNode struct {
@@ -174,6 +176,9 @@ func (a *App) WordsInfo() map[string]interface{} {
 }
 
 func (a *App) WordsSave(raw string) map[string]interface{} {
+	if len(raw) > maxWordsRawBytes {
+		return map[string]interface{}{"ok": false, "error": "自定义文字内容过大（最多 64 KB）"}
+	}
 	var lines []string
 	if err := json.Unmarshal([]byte(raw), &lines); err != nil {
 		return map[string]interface{}{"ok": false, "error": "自定义文字格式不正确"}

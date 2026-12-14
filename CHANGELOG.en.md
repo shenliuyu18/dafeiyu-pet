@@ -6,14 +6,22 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [1.5.6] - 2026-12-14
 
-A small update since 1.5.5: **Days together** — the app now remembers the day you first met, shows "Day N together" in the About page and the status bubble, and greets you the first time you pet it each day; visiting on consecutive days builds a companionship streak.
+A gentle small update: adds **Days together** and **automatic festival greetings**, so your pet feels more like a companion that has been with you all along — and fixes an issue where existing users were wrongly reset to "day 1" after updating.
 
 ### Added
 
--   **Days together and a daily greeting**: the first launch records your meeting date; the status bubble gains a "Day N together · N-day streak" line, also shown in Settings → About; the first single click each day greets you with your day count — opening it again the next day bumps the streak by one, and a gap restarts it at 1
+-   **Days together**: the first launch records your meeting date; the status bubble shows "Day N together · N-day streak", also mirrored in Settings → About
+-   **Daily greeting**: the first time you pet it each day it greets you with your day count; visiting on consecutive days bumps the streak, and a gap restarts it at 1
+-   **Automatic festival greetings**: on the first launch of New Year's Day, Spring Festival, Mid-Autumn, National Day, Christmas and New Year's Eve, it plays a matching festival action (fireworks / moon-viewing with mooncakes / decorating the tree / sky lanterns / lion dance, falling back to a happy action if the current character lacks it) and says a greeting in Chinese / English / Japanese; lunar festivals use a Gregorian date table through 2030, each festival is celebrated once per day, and multiple pets stagger the playback
+
+### Changed
+
 -   Multiple pets share one companionship record, so a single installation counts as one stretch of time together
--   When upgrading an existing install, the meeting date is backfilled from the data folder's creation date (an already-stored later date is auto-corrected to the earlier first-use date), so updating does not reset the count to "day 1"
--   **Automatic festival greetings**: on the first launch of New Year's Day, Spring Festival, Mid-Autumn, National Day, Christmas and New Year's Eve, the pet plays a matching festival action (fireworks / moon-viewing with mooncakes / decorating the tree / sky lanterns / lion dance, falling back to a happy action if the current character lacks it) and says a greeting; lunar festivals use a Gregorian date table through 2030, and each day is celebrated only once
+-   When upgrading an existing install, the meeting date is backfilled from the data folder's creation date; an already-stored later date is auto-corrected to the earlier first-use date, so updating does not reset the count to "day 1"
+
+### Fixed
+
+-   Fixed the backfill being treated as "no change" (and not saved) when the stored date was later than the folder creation date
 
 ## [1.5.5] - 2026-11-30
 

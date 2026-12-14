@@ -42,6 +42,7 @@ const S = {
   autoDoze: false,
   pomoRunning: false,
   ledger: null,
+  companion: { days: 1, streak: 1, firstMet: '', greetedToday: false },
   lastInteract: Date.now(),
   hungryAt: 0,
   bubbleTimer: null,

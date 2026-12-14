@@ -15,6 +15,15 @@ function showStatus() {
     barMood.style.width = `${Math.round(S.mood)}%`;
     usageEl.classList.add('hide');
     barsEl.classList.remove('hide');
+    const comp = document.getElementById('bubble-companion');
+    if (comp) {
+      if (S.companion && Number(S.companion.days) > 0) {
+        comp.textContent = companionStatusText(S.companion);
+        comp.classList.remove('hide');
+      } else {
+        comp.classList.add('hide');
+      }
+    }
     revealBubble(6000);
   });
 }

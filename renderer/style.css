@@ -482,6 +482,16 @@ body.pet-ready #pet {
   background: linear-gradient(90deg, #ff9ec7, #ff6f9c);
 }
 
+#bubble-companion {
+  margin-top: 6px;
+  font-size: 0.72em;
+  color: #7a86ad;
+}
+
+#bubble-companion.hide {
+  display: none;
+}
+
 /* 白饭账本 */
 #bubble-usage {
   margin-top: 2px;

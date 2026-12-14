@@ -48,6 +48,11 @@ func defaultState() map[string]interface{} {
 		"lang":              systemUILang(),
 		"monitor":           "",
 		"lowPower":          false,
+		"firstMetDay":       "",
+		"lastVisitDay":      "",
+		"streakDays":        0,
+		"lastGreetDay":      "",
+		"lastFestivalDay":   "",
 	}
 }
 
@@ -318,15 +323,16 @@ func (a *App) petStatus() map[string]interface{} {
 			"running":   pomoRunning,
 			"remaining": pomoRemain,
 		},
-		"pos":      pos,
-		"settings": settings,
-		"power":    a.PowerStatus(),
-		"version":  Version,
-		"appName":  appName(),
-		"variant":  Variant,
-		"instance": a.InstanceInfo(),
-		"apiKeys":  a.apiKeysConfigured(),
-		"ledger":   ledgerOut,
+		"pos":       pos,
+		"settings":  settings,
+		"power":     a.PowerStatus(),
+		"version":   Version,
+		"appName":   appName(),
+		"variant":   Variant,
+		"instance":  a.InstanceInfo(),
+		"apiKeys":   a.apiKeysConfigured(),
+		"ledger":    ledgerOut,
+		"companion": a.companionSnapshot(),
 	}
 }
 

@@ -22,7 +22,7 @@ import (
 )
 
 // Version 由 tools/wails-build.js 按 package.json 同步；开发期用测试版号，发布时用正式版号。
-var Version = "1.5.5"
+var Version = "1.5.6"
 
 // Variant 由构建脚本用 -ldflags 注入（full / lite）。
 var Variant = "full"
@@ -282,6 +282,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.words = NewWordsFilter(lex)
 	a.loadState()
+	a.touchCompanion()
 	// 旧版安装的官方形象包在启动时补齐 1.0.1 清单字段（只改 manifest.json，不联网）
 	a.migrateInstalledPacks()
 	a.healSelectedCharacter()

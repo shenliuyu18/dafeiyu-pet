@@ -19,6 +19,7 @@
           <div class="bar"><span>饱食度</span><i><b id="bar-sat" class="sat"></b></i></div>
           <div class="bar"><span>心情</span><i><b id="bar-mood" class="mood"></b></i></div>
         </div>
+        <div id="bubble-companion" class="hide"></div>
         <div id="bubble-usage" class="hide">
           <div class="u-row"><span id="u-l1">可用余额</span><b id="u-today">—</b></div>
           <div class="u-row"><span id="u-l2">赠送余额</span><b id="u-month">—</b></div>
@@ -425,6 +426,7 @@
       <div class="set-page hide" data-page="help">
         <div class="set-sec">
           <div class="set-label">关于 <b><span id="about-name">大肥鱼桌宠</span> <span id="about-version">-</span></b></div>
+          <div class="set-hint" id="about-companion"></div>
           <div class="set-help">
             <div>一只住在桌面上的大肥鱼：会吃白饭、会摸鱼、会记账，还能换形象。</div>
             <div>开源地址、更新日志与问题反馈都在 GitHub 上：</div>
@@ -542,6 +544,7 @@
 <script src="features/loop.js"></script>
 <script src="features/runtime.js"></script>
 <script src="features/status.js"></script>
+<script src="features/festival.js"></script>
 <script src="features/picker.js"></script>
 <script src="features/menu.js"></script>
 <script src="features/ledger-format.js"></script>

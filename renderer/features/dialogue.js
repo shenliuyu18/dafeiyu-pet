@@ -66,6 +66,12 @@ function mockApi() {
     pomoStats() {
       return Promise.resolve({ today: 0, week: 0, total: 0, days: [] });
     },
+    festivalStatus() {
+      return Promise.resolve({ key: '', celebratedToday: false });
+    },
+    markFestival() {
+      return Promise.resolve({});
+    },
     keyCheck() {
       return Promise.resolve({ ok: true, latencyMs: 0 });
     },

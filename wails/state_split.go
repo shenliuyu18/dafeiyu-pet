@@ -22,12 +22,13 @@ import (
 //
 // 共享文件写入采用「基线比较 + 锁内合并」，避免两只宠物同时改设置时互相覆盖。
 var runtimeStateKeys = map[string]bool{
-	"satiety":     true,
-	"mood":        true,
-	"pos":         true,
-	"awake":       true,
-	"character":   true,
-	"pomoHistory": true,
+	"satiety":         true,
+	"mood":            true,
+	"pos":             true,
+	"awake":           true,
+	"character":       true,
+	"pomoHistory":     true,
+	"lastFestivalDay": true,
 	// 每只宠物可以停在不同显示器上，不能跟着共享设置走
 	"monitor": true,
 }

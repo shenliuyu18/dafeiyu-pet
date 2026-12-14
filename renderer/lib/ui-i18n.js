@@ -261,6 +261,10 @@
     '{n} / {m} 行': '{n} / {m} lines',
     '· 第 {n} 行超长': '· line {n} is too long',
     '读取失败：{e}': 'Read failed: {e}',
+    '这是我们在一起的第 {days} 天啦～今天也来陪我，真好！': 'Day {days} of us being together~ Glad you came to see me today!',
+    '这是我们在一起的第 {days} 天，连续陪伴 {streak} 天啦～今天也来陪我，真好！': 'Day {days} together, {streak} days in a row! Glad you came to see me today~',
+    '我们一起的第 {days} 天 · 连续陪伴 {streak} 天': 'Day {days} together · {streak}-day streak',
+    '我们已经在一起 {days} 天啦（连续陪伴 {streak} 天）': 'We have been together {days} days ({streak}-day streak)',
   };
 
   const JA = {
@@ -519,6 +523,10 @@
     '{n} / {m} 行': '{n} / {m} 行',
     '· 第 {n} 行超长': '・{n}行目が長すぎます',
     '读取失败：{e}': '読み込みに失敗：{e}',
+    '这是我们在一起的第 {days} 天啦～今天也来陪我，真好！': '今日で一緒に {days} 日目だね～今日も会いに来てくれて嬉しい！',
+    '这是我们在一起的第 {days} 天，连续陪伴 {streak} 天啦～今天也来陪我，真好！': '一緒に {days} 日目、{streak} 日連続だよ～今日も会いに来てくれて嬉しい！',
+    '我们一起的第 {days} 天 · 连续陪伴 {streak} 天': '一緒に {days} 日目 · {streak} 日連続',
+    '我们已经在一起 {days} 天啦（连续陪伴 {streak} 天）': '一緒に過ごして {days} 日目（{streak} 日連続）',
   };
 
   // 运行时状态提示：字符串由脚本在操作后写入，需要在写入后被观察器翻译。

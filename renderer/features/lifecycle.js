@@ -65,6 +65,7 @@ function handleInit(st) {
     }
   }
   S.apiKeys = st.apiKeys || {};
+  if (st.companion && typeof st.companion === 'object') S.companion = st.companion;
   if (st.version) {
     setVersionEl.textContent = `v${st.version}`;
     const aboutV = document.getElementById('about-version');
@@ -73,6 +74,10 @@ function handleInit(st) {
   if (st.appName) {
     const aboutName = document.getElementById('about-name');
     if (aboutName) aboutName.textContent = st.appName;
+  }
+  if (st.companion) {
+    const aboutComp = document.getElementById('about-companion');
+    if (aboutComp) aboutComp.textContent = companionAboutText(st.companion);
   }
   applyKeysUI();
   applyScale(set.scale, false);
@@ -102,6 +107,7 @@ function handleInit(st) {
   applyDoze();
   applyBase();
   syncSettingsUI();
+  if (typeof maybeFestivalCelebrate === 'function') maybeFestivalCelebrate();
 }
 
 function handlePowerMode(p) {

@@ -33,12 +33,12 @@ Go to [Releases](https://github.com/shenliuyu18/dafeiyu-pet/releases) to downloa
 
 | Version | File | Size | Notes |
 | --- | --- | --- | --- |
-| Full | `dafeiyu-pet-1.5.5-setup.exe` | 96.7 MiB | High-quality built-in assets; downloadable character packs use 640×360 CRF 32 |
-| Lite | `dafeiyu-pet-lite-1.5.5-setup.exe` | 42.7 MiB | Built-in assets compressed; downloadable character packs automatically use 480×270 |
+| Full | `dafeiyu-pet-1.5.6-setup.exe` | 96.7 MiB | High-quality built-in assets; downloadable character packs use 640×360 CRF 32 |
+| Lite | `dafeiyu-pet-lite-1.5.6-setup.exe` | 42.7 MiB | Built-in assets compressed; downloadable character packs automatically use 480×270 |
 
 Backup download: [Lanzou Cloud drive](https://wwaql.lanzouu.com/b01i5xmkri) (password **5meo**, synced manually by the author).
 
-> **Current version: 1.5.5** (2026-11-30). Launching the app again adds another pet: character, position and Pomodoro are per pet, while language, ledger and other settings are shared. A single tray icon remains and is handed over automatically, and the previous pet count is restored after startup and updates. This release adds an optional "check for prerelease updates" switch (off by default) and fixes the full-screen black flash when adding a pet plus concurrency issues in multi-pet quit and restore.
+> **Current version: 1.5.6** (2026-12-14). Adds "Days together": the app remembers the day you first met, shows "Day N together" in the status bubble and Settings → About, greets you the first time you pet it each day, and builds a streak when you keep visiting on consecutive days. Launching the app again still adds another pet, with per-pet character, position and Pomodoro and shared language and ledger settings.
 
 ### Full or Lite?
 

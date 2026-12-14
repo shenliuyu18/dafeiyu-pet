@@ -126,6 +126,9 @@ function trBubble(src) {
 function bubbleSetText(src) {
   bubbleSrc = String(src == null ? '' : src);
   bubbleText.textContent = trBubble(bubbleSrc);
+  // 普通气泡（台词 / 账本）不显示陪伴行；状态气泡会在 showStatus 里重新打开。
+  const comp = document.getElementById('bubble-companion');
+  if (comp) comp.classList.add('hide');
 }
 
 function retranslateBubble() {

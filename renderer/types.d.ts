@@ -92,6 +92,7 @@ export interface InitPayload {
   pos?: { x: number; y: number };
   pomodoro?: { running: boolean; rest?: boolean; remainMs?: number; totalMs?: number };
   apiKeys?: Record<string, boolean>;
+  companion?: { days: number; streak: number; firstMet?: string; greetedToday?: boolean };
 }
 
 export interface PetApi {
@@ -104,6 +105,7 @@ export interface PetApi {
   setDragging(on: boolean): void;
   setFocusable(on: boolean): void;
   updateStats(stats: { satiety: number; mood: number }): void;
+  markGreeted?(): Promise<Record<string, unknown>>;
   saveSettings(settings: Record<string, unknown>): Promise<void>;
   pickApp(): Promise<string | null>;
   importFont(): Promise<string | null>;

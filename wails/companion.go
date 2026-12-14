@@ -1,10 +1,6 @@
 package main
 
-import (
-	"os"
-	"syscall"
-	"time"
-)
+import "time"
 
 // 陪伴天数与连续陪伴：记录第一次相遇的日期、最近来访日期与连续天数，
 // 用于在「关于」页与每日首次互动时问候「我们一起的第 N 天」。
@@ -22,25 +18,6 @@ func daysBetween(a, b string) int {
 		return 0
 	}
 	return int(tb.Sub(ta).Hours() / 24)
-}
-
-// dirCreationDay 返回目录的创建日期（本地时区 YYYY-MM-DD）；取不到或异常返回 ""。
-// 老安装升级时用它回填真实的「第一次使用」日期，避免从升级当天重新计数。
-func dirCreationDay(dir string) string {
-	if dir == "" {
-		return ""
-	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		return ""
-	}
-	if data, ok := info.Sys().(*syscall.Win32FileAttributeData); ok {
-		ct := time.Unix(0, data.CreationTime.Nanoseconds()).In(time.Local)
-		if ct.Year() >= 2000 && !ct.After(time.Now()) {
-			return ct.Format(companionDayLayout)
-		}
-	}
-	return ""
 }
 
 // resolveFirstMet 决定有效的相遇日：空则用目录创建日回填；已存值与目录创建日取更早的一个，

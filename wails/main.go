@@ -17,6 +17,8 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -266,6 +268,14 @@ func main() {
 			ZoomFactor:                        1,
 			WebviewGpuIsDisabled:              lowPowerActive,
 			WebviewUserDataPath:               ensureWebviewDataDir(),
+		},
+		Mac: &mac.Options{
+			WebviewIsTransparent: true,
+			WindowIsTranslucent:  true,
+		},
+		Linux: &linux.Options{
+			WindowIsTranslucent: true,
+			ProgramName:         "dafeiyu-pet",
 		},
 	})
 	if err != nil {

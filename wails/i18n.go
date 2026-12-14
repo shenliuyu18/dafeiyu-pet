@@ -3,17 +3,11 @@ package main
 // 原生界面的语言（托盘、文件选择框、气泡通知）。前端语言保存在 state.lang，
 // 这里用原子值缓存，避免托盘绘制时与状态锁互相等待。
 
-import (
-	"sync/atomic"
-
-	"golang.org/x/sys/windows"
-)
+import "sync/atomic"
 
 var uiLangStore atomic.Value
 
-var procGetUserDefaultUILanguage = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
-
-// 系统 UI 语言：中文 / 日语之外的区域一律用英语。
+// langFromLANGID 把 Windows LANGID 映射为界面语言；纯函数，跨平台保留供单测使用。
 func langFromLANGID(id uint32) string {
 	switch id & 0x3ff {
 	case 0x04:
@@ -22,11 +16,6 @@ func langFromLANGID(id uint32) string {
 		return "ja"
 	}
 	return "en"
-}
-
-func systemUILang() string {
-	r, _, _ := procGetUserDefaultUILanguage.Call()
-	return langFromLANGID(uint32(r))
 }
 
 func init() { uiLangStore.Store(systemUILang()) }

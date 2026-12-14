@@ -68,7 +68,7 @@ jobs:
         run: node tools/wails-prepare.js
       - name: 构建 Linux 可执行文件
         working-directory: wails
-        run: wails build -platform linux/amd64 -clean
+        run: wails build -platform linux/amd64 -tags webkit2_41 -clean
       - name: 上传构建物
         uses: actions/upload-artifact@v7
         with:

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -203,11 +204,17 @@ func windowsBuildNumber() uint32 { return 0 }
 func dpapiProtect(data []byte) ([]byte, error)   { return data, nil }
 func dpapiUnprotect(data []byte) ([]byte, error) { return data, nil }
 
-func shellOpenPath(path string) error { return exec.Command("xdg-open", path).Start() }
-
-func openURL(ctx context.Context, url string) error {
-	return exec.Command("xdg-open", url).Start()
+// openExternal 用系统默认程序打开文件或 URL：macOS 用 open，其余 Unix 用 xdg-open。
+func openExternal(target string) error {
+	if goruntime.GOOS == "darwin" {
+		return exec.Command("open", target).Start()
+	}
+	return exec.Command("xdg-open", target).Start()
 }
+
+func shellOpenPath(path string) error { return openExternal(path) }
+
+func openURL(ctx context.Context, url string) error { return openExternal(url) }
 
 func runtimeEventsEmit(ctx context.Context, name string, payload interface{}) {
 	runtime.EventsEmit(ctx, name, payload)

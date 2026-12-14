@@ -34,11 +34,21 @@ jobs:
       - name: 构建 macOS 应用
         working-directory: wails
         run: wails build -platform darwin/universal -clean
+      - name: 打包 dmg
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          bash tools/package-dmg.sh wails/build/bin/dafeiyu-pet.app "$VERSION"
       - name: 上传构建物
         uses: actions/upload-artifact@v7
         with:
           name: dafeiyu-macos
           path: wails/build/bin/*.app
+          if-no-files-found: error
+      - name: 上传 dmg
+        uses: actions/upload-artifact@v7
+        with:
+          name: dafeiyu-macos-dmg
+          path: dist/*.dmg
           if-no-files-found: error
 
   linux:
@@ -69,9 +79,22 @@ jobs:
       - name: 构建 Linux 可执行文件
         working-directory: wails
         run: wails build -platform linux/amd64 -tags webkit2_41 -clean
+      - name: 打包 .deb 与 AppImage
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          bash tools/package-linux.sh wails/build/bin/dafeiyu-pet "$VERSION"
+          bash tools/package-appimage.sh wails/build/bin/dafeiyu-pet "$VERSION"
       - name: 上传构建物
         uses: actions/upload-artifact@v7
         with:
           name: dafeiyu-linux
           path: wails/build/bin/dafeiyu-pet
+          if-no-files-found: error
+      - name: 上传安装包
+        uses: actions/upload-artifact@v7
+        with:
+          name: dafeiyu-linux-packages
+          path: |
+            dist/*.deb
+            dist/*.AppImage
           if-no-files-found: error

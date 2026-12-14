@@ -192,7 +192,10 @@ func runResumeRestartHelper() {}
 
 func instanceLaunchArgs(extra ...string) []string { return append([]string{}, extra...) }
 
-func (a *App) instanceLoop() {}
+func (a *App) instanceLoop() {
+	// 非 Windows 走单实例（flock）模型：本进程即主实例，直接拉起托盘。
+	a.ensureTray()
+}
 
 func (a *App) InstanceInfo() map[string]interface{} {
 	return map[string]interface{}{
@@ -223,10 +226,15 @@ func (a *App) windowVisible() bool {
 func (a *App) showPetWindow(forced bool) {
 	a.mu.Lock()
 	a.hidden = false
+	a.shown = true
 	a.mu.Unlock()
 	if a.ctx != nil {
 		runtime.WindowShow(a.ctx)
 	}
+	// 显示后立即按当前/兜底命中盒设置 X11 输入区域，避免透明区抢鼠标；
+	// 稍后再刷一次，覆盖窗口映射完成后系统可能重置形状的情况。
+	a.updateWindowRegion(true)
+	time.AfterFunc(300*time.Millisecond, func() { a.updateWindowRegion(true) })
 }
 
 func (a *App) showInactive() { a.showPetWindow(true) }
@@ -235,9 +243,18 @@ func (a *App) applyInteractive() {}
 
 func (a *App) applyFocusable(on bool) {}
 
-func (a *App) updateWindowRegion(force bool) {}
-
-func (a *App) SetupWindow() {}
+// SetupWindow 与 Windows 的 2.5s 兜底对齐：前端未及时报到首帧时也要把窗口显示出来。
+func (a *App) SetupWindow() {
+	go func() {
+		time.Sleep(3 * time.Second)
+		a.mu.Lock()
+		shown := a.shown
+		a.mu.Unlock()
+		if !shown {
+			a.showPetWindow(true)
+		}
+	}()
+}
 
 func (a *App) cursorLoop() {}
 
@@ -248,9 +265,7 @@ func trimWebviewWorkingSets() (int64, int64) { return 0, 0 }
 func windowsBuildNumber() uint32 { return 0 }
 
 // ---------------- 凭据与外部程序 ----------------
-
-func dpapiProtect(data []byte) ([]byte, error)   { return data, nil }
-func dpapiUnprotect(data []byte) ([]byte, error) { return data, nil }
+// dpapiProtect / dpapiUnprotect 见 secret_other.go（钥匙串 + AES-GCM）。
 
 // openExternal 用系统默认程序打开文件或 URL：macOS 用 open，其余 Unix 用 xdg-open。
 func openExternal(target string) error {
@@ -326,10 +341,6 @@ func (a *App) DebugState() map[string]interface{} {
 
 // ---------------- 托盘 / 通知 ----------------
 
-func (a *App) trayRefresh() {}
-
-func (a *App) stopTray() {}
-
 func (a *App) closeTrayBroadcast() {}
 
 func (a *App) balloon(kind, title, content string) {
@@ -342,10 +353,6 @@ func (a *App) balloon(kind, title, content string) {
 	_ = exec.Command("notify-send", title, content).Start()
 }
 
-func (a *App) startTray() {}
-
-func (a *App) ensureTray() {}
-
 func (a *App) toggleVisible() {
 	if a.windowVisible() {
 		a.hideWindow()
@@ -356,7 +363,78 @@ func (a *App) toggleVisible() {
 
 // ---------------- 全屏避让（先不做） ----------------
 
-func (a *App) fullscreenLoop() {}
+// x11ActiveFullscreen 读取 EWMH 前台窗口是否处于全屏（Linux/X11）。
+func x11ActiveFullscreen() bool {
+	if goruntime.GOOS == "darwin" {
+		return false
+	}
+	out, err := exec.Command("xprop", "-root", "_NET_ACTIVE_WINDOW").Output()
+	if err != nil {
+		return false
+	}
+	s := string(out)
+	i := strings.Index(s, "#")
+	if i < 0 {
+		return false
+	}
+	id := strings.TrimSpace(s[i+1:])
+	if id == "" || id == "0x0" {
+		return false
+	}
+	st, err := exec.Command("xprop", "-id", id, "_NET_WM_STATE").Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(st), "_NET_WM_STATE_FULLSCREEN")
+}
+
+func (a *App) restoreFromFullscreen() {
+	a.mu.Lock()
+	was := a.fsHidden
+	a.fsHidden = false
+	a.mu.Unlock()
+	if was {
+		a.showPetWindow(true)
+	}
+}
+
+func (a *App) fullscreenLoop() {
+	if goruntime.GOOS == "darwin" {
+		return
+	}
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for range t.C {
+		a.mu.Lock()
+		if a.quitting {
+			a.mu.Unlock()
+			return
+		}
+		enabled := true
+		if a.state != nil {
+			enabled = boolv(a.state["fullscreenHide"], true)
+		}
+		hidden := a.fsHidden
+		busy := a.panelOpen || a.dragging
+		a.mu.Unlock()
+		if !enabled {
+			if hidden {
+				a.restoreFromFullscreen()
+			}
+			continue
+		}
+		if x11ActiveFullscreen() {
+			if !hidden && !busy {
+				a.mu.Lock()
+				a.fsHidden = true
+				a.mu.Unlock()
+				a.hideWindow()
+			}
+		} else if hidden {
+			a.restoreFromFullscreen()
+		}
+	}
+}
 
 func (a *App) FullscreenDiagnostics() map[string]interface{} {
 	return map[string]interface{}{

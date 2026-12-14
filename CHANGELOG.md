@@ -11,8 +11,20 @@
 ### 新增
 
 -   **跨平台构建骨架**：把 Windows 专属实现按平台拆分，新增 macOS（darwin）与 Linux 的构建流程；Windows 专属能力（逐像素点击穿透、多开 IPC、托盘、开机自启、全屏隐藏、DPAPI 等）在其它平台将逐步以降级或等价实现补齐
--   **macOS / Linux 系统集成（逐步对齐 Windows）**：单实例（flock 槽位锁）、开机自启（Linux `autostart.desktop` / macOS `LaunchAgent`）、电源状态（Linux `/sys/class/power_supply`）、多屏列表与定位（Linux `xrandr` / Wails 屏幕 API）、桌面通知（`notify-send` / `osascript`）、Linux `.deb` 打包（`tools/package-linux.sh`）
--   **仍待补齐**：托盘、逐像素点击穿透、全屏避让、Keychain / libsecret 密钥、自动更新、打包（dmg / AppImage）
+-   **macOS / Linux 系统集成（对齐 Windows）**：单实例（flock 槽位锁）、开机自启（Linux `autostart.desktop` / macOS `LaunchAgent`）、电源状态（Linux `/sys/class/power_supply`）、多屏列表与定位（Linux `xrandr` / Wails 屏幕 API）、桌面通知（`notify-send` / `osascript`）
+-   **系统托盘**：Linux 走 D-Bus `StatusNotifierItem`（纯 Go，无需 cgo），macOS 走原生 `NSStatusItem`；菜单含显示/隐藏、投喂、番茄钟、动作、账本额度、设置、状态与退出
+-   **逐像素点击穿透**：Linux 用 X11 `XShape` 把窗口输入区域设为前端上报的可见命中盒并集，并同步设置 Openbox 重父化后的 frame，透明区可点穿到下层窗口
+-   **全屏避让**：Linux 通过 EWMH 检测前台窗口的 `_NET_WM_STATE_FULLSCREEN`，全屏时自动藏起桌宠，退出全屏后恢复
+-   **密钥加密**：非 Windows 平台用系统钥匙串（macOS Keychain / Linux Secret Service）保存主密钥，再用 AES-256-GCM 加密 API Key，状态文件只落密文
+-   **安装包**：新增 `.deb`、AppImage 与 macOS `.dmg` 打包脚本，并接入跨平台构建工作流
+
+### 验证
+
+-   在真实 X11 桌面（Xvfb + Openbox）实机验证：全屏隐藏/恢复、托盘服务名与菜单、点击穿透输入区域、钥匙串加解密往返、AppImage 启动
+
+### 仍待补齐
+
+-   自动更新、多开进程 IPC 与同步；macOS 目前由 CI 验证可构建，交互行为仍需真机复核
 
 ## [1.5.6] - 2026-12-14
 

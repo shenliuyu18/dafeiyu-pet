@@ -11,8 +11,20 @@ macOS / Linux 版を開発中です。本バージョンはまだリリースし
 ### 追加
 
 -   **クロスプラットフォームのビルド基盤**：Windows 専用実装をプラットフォームごとに分離し、macOS（darwin）と Linux のビルドパイプラインを追加。Windows 専用機能（ピクセル単位のクリック透過、複数起動 IPC、トレイ、自動起動、全画面時の非表示、DPAPI など）は順次移植または段階的に代替実装します
--   **macOS / Linux のシステム連携（Windows に順次追従）**：単一インスタンス（flock スロットロック）、自動起動（Linux `autostart.desktop` / macOS `LaunchAgent`）、電源状態（Linux `/sys/class/power_supply`）、マルチモニター一覧と配置（Linux `xrandr` / Wails スクリーン API）、デスクトップ通知（`notify-send` / `osascript`）、Linux `.deb` パッケージング（`tools/package-linux.sh`）
--   **今後対応**：トレイ、ピクセル単位のクリック透過、全画面時の非表示、Keychain / libsecret の資格情報、自動更新、パッケージング（dmg / AppImage）
+-   **macOS / Linux のシステム連携（Windows に追従）**：単一インスタンス（flock スロットロック）、自動起動（Linux `autostart.desktop` / macOS `LaunchAgent`）、電源状態（Linux `/sys/class/power_supply`）、マルチモニター一覧と配置（Linux `xrandr` / Wails スクリーン API）、デスクトップ通知（`notify-send` / `osascript`）
+-   **システムトレイ**：Linux は D-Bus `StatusNotifierItem`（純 Go、cgo 不要）、macOS はネイティブ `NSStatusItem`。表示/非表示、ご飯、ポモドーロ、アクション、帳簿、設定、状態、終了をメニューに用意
+-   **ピクセル単位のクリック透過**：Linux では X11 `XShape` で入力領域をフロントエンドが報告する可視ヒットボックスの和に設定し、Openbox が再親化した frame にも同じ形状を適用して、透明部分のクリックを下のウィンドウへ通します
+-   **全画面時の非表示**：Linux では EWMH で前面ウィンドウの `_NET_WM_STATE_FULLSCREEN` を検出し、全画面中はペットを隠し、解除後に戻します
+-   **資格情報の暗号化**：非 Windows では OS のキーチェーン（macOS Keychain / Linux Secret Service）にマスターキーを保存し、AES-256-GCM で API Key を暗号化。状態ファイルには暗号文のみを保存します
+-   **パッケージ**：`.deb`、AppImage、macOS `.dmg` のパッケージスクリプトを追加し、クロスプラットフォームのワークフローに組み込みました
+
+### 検証
+
+-   実際の X11 デスクトップ（Xvfb + Openbox）で、全画面の非表示/復帰、トレイのサービス名とメニュー、クリック透過の入力領域、キーチェーンの暗号化往復、AppImage の起動を確認
+
+### 今後対応
+
+-   自動更新、複数起動の IPC と同期。macOS は現状 CI でビルド確認のみで、実際の操作は実機での確認が必要です
 
 ## [1.5.6] - 2026-12-14
 

@@ -11,8 +11,20 @@ macOS / Linux support is in development; this version is not released yet and th
 ### Added
 
 -   **Cross-platform build skeleton**: split Windows-only code by platform and add macOS (darwin) and Linux build pipelines. Windows-only capabilities (per-pixel click-through, multi-instance IPC, tray, autostart, fullscreen hiding, DPAPI, etc.) will be ported or gracefully degraded on other platforms step by step
--   **macOS / Linux system integration (aligning with Windows step by step)**: single instance (flock slot locks), autostart (Linux `autostart.desktop` / macOS `LaunchAgent`), power status (Linux `/sys/class/power_supply`), monitor list and positioning (Linux `xrandr` / Wails screen API), desktop notifications (`notify-send` / `osascript`), Linux `.deb` packaging (`tools/package-linux.sh`)
--   **Still to come**: tray, per-pixel click-through, fullscreen hiding, Keychain / libsecret secrets, auto-update, packaging (dmg / AppImage)
+-   **macOS / Linux system integration (aligning with Windows)**: single instance (flock slot locks), autostart (Linux `autostart.desktop` / macOS `LaunchAgent`), power status (Linux `/sys/class/power_supply`), monitor list and positioning (Linux `xrandr` / Wails screen API), desktop notifications (`notify-send` / `osascript`)
+-   **System tray**: D-Bus `StatusNotifierItem` on Linux (pure Go, no cgo) and native `NSStatusItem` on macOS, with show/hide, feed, Pomodoro, actions, ledger, settings, status and exit
+-   **Per-pixel click-through**: on Linux, X11 `XShape` sets the input region to the union of the visible hit boxes reported by the frontend, and the same shape is applied to the Openbox-reparented frame so transparent areas pass clicks through to windows below
+-   **Fullscreen hiding**: on Linux, EWMH is used to detect `_NET_WM_STATE_FULLSCREEN` on the active window; the pet hides while a fullscreen app is in front and comes back when it exits
+-   **Secret encryption**: non-Windows platforms keep a master key in the OS keychain (macOS Keychain / Linux Secret Service) and encrypt API keys with AES-256-GCM, so the state file only contains ciphertext
+-   **Packages**: new `.deb`, AppImage and macOS `.dmg` packaging scripts wired into the cross-platform workflow
+
+### Verified
+
+-   On a real X11 desktop (Xvfb + Openbox): fullscreen hide/restore, tray service name and menu, click-through input region, keychain encryption round-trip, and AppImage launch
+
+### Still to come
+
+-   Auto-update and multi-instance IPC/synchronization; macOS is currently verified to build in CI, while interactive behaviour still needs a real machine check
 
 ## [1.5.6] - 2026-12-14
 

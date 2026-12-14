@@ -17,14 +17,19 @@ macOS / Linux support is in development; this version is not released yet and th
 -   **Fullscreen hiding**: on Linux, EWMH is used to detect `_NET_WM_STATE_FULLSCREEN` on the active window; the pet hides while a fullscreen app is in front and comes back when it exits
 -   **Secret encryption**: non-Windows platforms keep a master key in the OS keychain (macOS Keychain / Linux Secret Service) and encrypt API keys with AES-256-GCM, so the state file only contains ciphertext
 -   **Packages**: new `.deb`, AppImage and macOS `.dmg` packaging scripts wired into the cross-platform workflow
+-   **Multiple pets and IPC (Linux / macOS)**: same semantics as Windows, up to 16 pets; each holds its own slot file lock and they control each other over loopback HTTP with a token (show/hide/feed/quit/ledger refresh/shared-settings sync). The oldest instance owns the tray and hands it over automatically when it exits; the menu gains "Add another pet / Show all / Hide all / Quit all"
+-   **Auto-update (Linux / macOS)**: matches AppImage / deb / dmg assets per platform; when running as AppImage it atomically replaces itself and relaunches after the download, while deb / dmg are opened with the system handler
+-   **Meeting-day backfill (Linux / macOS)**: reads the directory creation time via `stat` (falls back to change time when Linux has no birth time), so upgrading an existing install no longer restarts the count at "day 1"
 
 ### Verified
 
 -   On a real X11 desktop (Xvfb + Openbox): fullscreen hide/restore, tray service name and menu, click-through input region, keychain encryption round-trip, and AppImage launch
+-   Multi-instance check: two instances, two slots, a single tray, correct leader/follower over IPC, and tray handover after the leader quits
+-   Full Linux `go test` passes; Windows-only test files are now build-tagged so they are not compiled on other platforms
 
 ### Still to come
 
--   Auto-update and multi-instance IPC/synchronization; macOS is currently verified to build in CI, while interactive behaviour still needs a real machine check
+-   Per-pixel click-through on macOS (the input-region approach used on Linux is not yet wired into NSWindow, so the whole window is clickable); macOS interaction still needs a real machine or VM check
 
 ## [1.5.6] - 2026-12-14
 

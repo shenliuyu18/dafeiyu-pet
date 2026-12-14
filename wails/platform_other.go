@@ -120,8 +120,6 @@ func tryLockSlotFile(slot int) (*os.File, bool) {
 	return f, true
 }
 
-func leaderSlot() int { return 1 }
-
 func instanceCount() int {
 	// 统计「已被其它进程占用」的槽位：拿不到锁即视为有人用；能拿到的是空闲槽。
 	n := 0
@@ -157,26 +155,12 @@ func acquireInstanceSlot(preferred int) bool {
 	return false
 }
 
-func activateLeader() {}
-
 func shouldReportSlotLimit(preferred int) bool { return false }
 
 func infoBox(text string) { crashLog("info", text) }
 
 // 无原生确认框时默认放行，避免手动多开被无提示地挡住。
 func confirmBox(text string) bool { return true }
-
-func newToken() string { return "local" }
-
-func startInstanceIPC(a *App) {}
-
-func broadcast(cmd string) {}
-
-func callInstance(slot int, cmd string, body []byte) ([]byte, error) {
-	return nil, fmt.Errorf("multi-instance is not supported on this platform yet")
-}
-
-func removeEndpoint(slot int) {}
 
 func addRestoreSlot() {}
 
@@ -193,16 +177,12 @@ func runResumeRestartHelper() {}
 func instanceLaunchArgs(extra ...string) []string { return append([]string{}, extra...) }
 
 func (a *App) instanceLoop() {
-	// 非 Windows 走单实例（flock）模型：本进程即主实例，直接拉起托盘。
-	a.ensureTray()
-}
-
-func (a *App) InstanceInfo() map[string]interface{} {
-	return map[string]interface{}{
-		"slot":   instanceSlot,
-		"leader": instanceIsLeader,
-		"count":  1,
-		"max":    maxInstances,
+	// 只有启动最早的实例负责托盘；它退出后由下一个（启动时间次早的）实例接管。
+	for {
+		if leaderSlot() == instanceSlot {
+			a.ensureTray()
+		}
+		time.Sleep(2 * time.Second)
 	}
 }
 

@@ -25,6 +25,10 @@ var (
 	trayLedgerItem *systray.MenuItem
 	traySettings   *systray.MenuItem
 	trayStatusItem *systray.MenuItem
+	traySpawnItem  *systray.MenuItem
+	trayShowAll    *systray.MenuItem
+	trayHideAll    *systray.MenuItem
+	trayQuitAll    *systray.MenuItem
 	trayExitItem   *systray.MenuItem
 )
 
@@ -62,6 +66,10 @@ func (a *App) onTrayReady() {
 	traySettings = systray.AddMenuItem(a.t("⚙️  设置", "⚙️  Settings", "⚙️  設定"), "")
 	trayStatusItem = systray.AddMenuItem(a.t("📊  看看状态", "📊  Status", "📊  状態を見る"), "")
 	systray.AddSeparator()
+	traySpawnItem = systray.AddMenuItem(a.t("🐟＋  再养一只", "🐟＋  Add another pet", "🐟＋  もう1匹"), "")
+	trayShowAll = systray.AddMenuItem(a.t("👀  全部显示", "👀  Show all", "👀  すべて表示"), "")
+	trayHideAll = systray.AddMenuItem(a.t("🙈  全部藏起", "🙈  Hide all", "🙈  すべて隠す"), "")
+	trayQuitAll = systray.AddMenuItem(a.t("❌  全部退出", "❌  Quit all", "❌  すべて終了"), "")
 	trayExitItem = systray.AddMenuItem(a.t("退出", "Exit", "終了"), "")
 
 	go a.trayClickLoop(trayShowItem, func() { a.toggleVisible() })
@@ -96,7 +104,22 @@ func (a *App) onTrayReady() {
 		a.showInactive()
 		a.emit("show-status", nil)
 	})
+	go a.trayClickLoop(traySpawnItem, func() {
+		if r := a.SpawnInstance(); !boolv(r["ok"], false) && strv(r["code"], "") == "LIMIT" {
+			a.balloon("question", a.displayName(), strv(r["error"], ""))
+		}
+	})
+	go a.trayClickLoop(trayShowAll, func() {
+		a.showInactive()
+		go broadcast("show")
+	})
+	go a.trayClickLoop(trayHideAll, func() {
+		a.hideWindow()
+		go broadcast("hide")
+	})
+	go a.trayClickLoop(trayQuitAll, func() { a.QuitAll() })
 	go a.trayClickLoop(trayExitItem, func() { a.Quit() })
+	a.trayRefresh()
 }
 
 func (a *App) trayClickLoop(item *systray.MenuItem, fn func()) {
@@ -135,6 +158,17 @@ func (a *App) trayRefresh() {
 		} else {
 			trayPomoItem.SetTitle(a.t("🍅  开始专注", "🍅  Start focus", "🍅  集中を開始"))
 			trayPomoItem.SetTooltip("")
+		}
+	}
+	multi := instanceCount() > 1
+	for _, it := range []*systray.MenuItem{traySpawnItem, trayShowAll, trayHideAll, trayQuitAll} {
+		if it == nil {
+			continue
+		}
+		if multi {
+			it.Show()
+		} else {
+			it.Hide()
 		}
 	}
 	if trayLedgerItem != nil {

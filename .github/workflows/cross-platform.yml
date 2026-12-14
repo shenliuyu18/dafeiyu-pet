@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   macos:
@@ -44,6 +44,12 @@ jobs:
           name: dafeiyu-macos
           path: wails/build/bin/*.app
           if-no-files-found: error
+      - name: 上传 dmg 到临时 Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v1.6.0-dev-assets >/dev/null 2>&1 || gh release create v1.6.0-dev-assets --draft --title "1.6.0 dev assets" --notes "temporary, deleted after verification"
+          gh release upload v1.6.0-dev-assets dist/*.dmg --clobber
       - name: 上传 dmg
         uses: actions/upload-artifact@v7
         with:

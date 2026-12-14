@@ -1,0 +1,77 @@
+name: Cross-platform build
+
+# 开发 macOS / Linux 版：仅用 runner 编译并上传构建物，不做发布。
+on:
+  push:
+    branches: [feat/cross-platform-1.6.0, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS 构建
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: wails/go.mod
+          cache-dependency-path: wails/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: 安装前端依赖
+        run: npm ci --no-audit --no-fund
+      - name: 安装 Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 生成前端资源
+        run: node tools/wails-prepare.js
+      - name: 构建 macOS 应用
+        working-directory: wails
+        run: wails build -platform darwin/universal -clean
+      - name: 上传构建物
+        uses: actions/upload-artifact@v7
+        with:
+          name: dafeiyu-macos
+          path: wails/build/bin/*.app
+          if-no-files-found: error
+
+  linux:
+    name: Linux 构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 安装 GTK / WebKit 依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev build-essential pkg-config
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: wails/go.mod
+          cache-dependency-path: wails/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: 安装前端依赖
+        run: npm ci --no-audit --no-fund
+      - name: 安装 Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 生成前端资源
+        run: node tools/wails-prepare.js
+      - name: 构建 Linux 可执行文件
+        working-directory: wails
+        run: wails build -platform linux/amd64 -clean
+      - name: 上传构建物
+        uses: actions/upload-artifact@v7
+        with:
+          name: dafeiyu-linux
+          path: wails/build/bin/dafeiyu-pet
+          if-no-files-found: error

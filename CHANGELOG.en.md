@@ -4,6 +4,14 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - Unreleased (in development)
+
+macOS / Linux support is in development; this version is not released yet and these notes evolve with the work.
+
+### Added
+
+-   **Cross-platform build skeleton**: split Windows-only code by platform and add macOS (darwin) and Linux build pipelines. Windows-only capabilities (per-pixel click-through, multi-instance IPC, tray, autostart, fullscreen hiding, DPAPI, etc.) will be ported or gracefully degraded on other platforms step by step
+
 ## [1.5.6] - 2026-12-14
 
 A gentle small update: adds **Days together** and **automatic festival greetings**, so your pet feels more like a companion that has been with you all along — and fixes an issue where existing users were wrongly reset to "day 1" after updating.

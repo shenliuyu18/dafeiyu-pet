@@ -14,10 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -98,16 +100,61 @@ func argValue(name string) string {
 	return ""
 }
 
-func instanceCount() int { return 1 }
+// 单实例：非 Windows 用 flock 槽位锁（每槽一个 lock 文件），最多 16 只。
+var instanceLocks = map[int]*os.File{}
+
+func lockPath(slot int) string {
+	return filepath.Join(configRootDir(), fmt.Sprintf("instance-%d.lock", slot))
+}
+
+func tryLockSlotFile(slot int) (*os.File, bool) {
+	_ = os.MkdirAll(configRootDir(), 0o755)
+	f, err := os.OpenFile(lockPath(slot), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, false
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	return f, true
+}
 
 func leaderSlot() int { return 1 }
 
+func instanceCount() int {
+	// 统计「已被其它进程占用」的槽位：拿不到锁即视为有人用；能拿到的是空闲槽。
+	n := 0
+	for s := 1; s <= maxInstances; s++ {
+		if f, ok := tryLockSlotFile(s); ok {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = f.Close()
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
 func acquireInstanceSlot(preferred int) bool {
 	if preferred >= 1 && preferred <= maxInstances {
-		instanceSlot = preferred
+		if f, ok := tryLockSlotFile(preferred); ok {
+			instanceLocks[preferred] = f
+			instanceSlot = preferred
+			instanceIsLeader = leaderSlot() == preferred
+			return true
+		}
+		return false
 	}
-	instanceIsLeader = true
-	return true
+	for s := 1; s <= maxInstances; s++ {
+		if f, ok := tryLockSlotFile(s); ok {
+			instanceLocks[s] = f
+			instanceSlot = s
+			instanceIsLeader = leaderSlot() == s
+			return true
+		}
+	}
+	return false
 }
 
 func activateLeader() {}
@@ -116,7 +163,8 @@ func shouldReportSlotLimit(preferred int) bool { return false }
 
 func infoBox(text string) { crashLog("info", text) }
 
-func confirmBox(text string) bool { return false }
+// 无原生确认框时默认放行，避免手动多开被无提示地挡住。
+func confirmBox(text string) bool { return true }
 
 func newToken() string { return "local" }
 
@@ -286,6 +334,12 @@ func (a *App) closeTrayBroadcast() {}
 
 func (a *App) balloon(kind, title, content string) {
 	crashLog("balloon-"+kind, title+": "+content)
+	if goruntime.GOOS == "darwin" {
+		script := fmt.Sprintf("display notification %q with title %q", content, title)
+		_ = exec.Command("osascript", "-e", script).Start()
+		return
+	}
+	_ = exec.Command("notify-send", title, content).Start()
 }
 
 func (a *App) startTray() {}
@@ -357,7 +411,55 @@ func (a *App) PowerStatus() map[string]interface{} {
 	}
 }
 
-func (a *App) startPowerStatusLoop() {}
+// currentPowerStatus 读取电源状态：Linux 读 /sys/class/power_supply；macOS 暂无稳定接口。
+func currentPowerStatus() (bool, bool) {
+	if goruntime.GOOS == "darwin" {
+		return true, false
+	}
+	base := "/sys/class/power_supply"
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return true, false
+	}
+	hasBattery, acOnline := false, false
+	for _, e := range entries {
+		p := filepath.Join(base, e.Name())
+		tb, _ := os.ReadFile(filepath.Join(p, "type"))
+		switch strings.TrimSpace(string(tb)) {
+		case "Mains", "AC", "ACAD":
+			ob, _ := os.ReadFile(filepath.Join(p, "online"))
+			if strings.TrimSpace(string(ob)) == "1" {
+				acOnline = true
+			}
+		case "Battery":
+			hasBattery = true
+		}
+	}
+	if !hasBattery && !acOnline {
+		return true, false
+	}
+	return acOnline, true
+}
+
+func (a *App) startPowerStatusLoop() {
+	go func() {
+		for {
+			onAC, known := currentPowerStatus()
+			a.mu.Lock()
+			changed := a.powerOnAC != onAC || a.powerKnown != known
+			a.powerOnAC, a.powerKnown = onAC, known
+			mode := "auto"
+			if a.state != nil {
+				mode = normalizePowerSave(strv(a.state["powerSave"], "auto"))
+			}
+			a.mu.Unlock()
+			if changed && a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "power-mode", map[string]interface{}{"onAC": onAC, "known": known, "mode": mode})
+			}
+			time.Sleep(30 * time.Second)
+		}
+	}()
+}
 
 func startPowerMonitor(a *App) {}
 
@@ -369,30 +471,184 @@ func (a *App) restartAfterResume(reason string) {}
 
 func (a *App) PowerAck(seq int) {}
 
-// ---------------- 开机自启（先禁用） ----------------
+// ---------------- 开机自启（Linux autostart.desktop / macOS LaunchAgent） ----------------
 
-func (a *App) AutostartStatus() map[string]interface{} {
-	return map[string]interface{}{"enabled": false, "task": false, "supported": false}
+func autostartSuffix() string {
+	if isLite() {
+		return "-lite"
+	}
+	return ""
 }
 
-func (a *App) applyLoginItem() {}
+func linuxAutostartPath() string {
+	base, _ := os.UserConfigDir()
+	return filepath.Join(base, "autostart", "dafeiyu-pet"+autostartSuffix()+".desktop")
+}
 
-func (a *App) applyLoginItemAsync() {}
+func macLaunchAgentPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", "com.shenliuyu.dafeiyu"+autostartSuffix()+".plist")
+}
+
+func autostartPath() string {
+	if goruntime.GOOS == "darwin" {
+		return macLaunchAgentPath()
+	}
+	return linuxAutostartPath()
+}
 
 func (a *App) setAutostartTask(on bool) error {
-	return fmt.Errorf("autostart is not supported on this platform yet")
+	p := autostartPath()
+	if !on {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	var content string
+	if goruntime.GOOS == "darwin" {
+		content = fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.shenliuyu.dafeiyu%s</string>
+  <key>ProgramArguments</key><array><string>%s</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+`, autostartSuffix(), exe)
+	} else {
+		content = fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=\"%s\"\nX-GNOME-Autostart-enabled=true\nTerminal=false\n", appName(), exe)
+	}
+	return os.WriteFile(p, []byte(content), 0o644)
 }
 
-func (a *App) autostartTaskExists() bool { return false }
+func (a *App) autostartTaskExists() bool {
+	_, err := os.Stat(autostartPath())
+	return err == nil
+}
 
 func (a *App) cleanLegacyRunEntries() {}
 
+func (a *App) AutostartStatus() map[string]interface{} {
+	return map[string]interface{}{"enabled": a.autostartTaskExists(), "task": true, "supported": true}
+}
+
+func (a *App) applyLoginItem() {
+	a.mu.Lock()
+	on := false
+	if a.state != nil {
+		on = boolv(a.state["autoStart"], false)
+	}
+	a.mu.Unlock()
+	_ = a.setAutostartTask(on)
+}
+
+func (a *App) applyLoginItemAsync() { go a.applyLoginItem() }
+
 // ---------------- 显示器 ----------------
 
+type monitorGeom struct {
+	key, label string
+	x, y, w, h int
+	main       bool
+}
+
+// linuxMonitorGeom 用 xrandr 解析各显示器几何；macOS 或无 xrandr 时返回空。
+func linuxMonitorGeom() []monitorGeom {
+	if goruntime.GOOS == "darwin" {
+		return nil
+	}
+	out, err := exec.Command("xrandr", "--listmonitors").Output()
+	if err != nil {
+		return nil
+	}
+	// 形如： 0: +rdp-0 2560/677x1600/423+0+0  rdp-0
+	re := regexp.MustCompile(`(?m)^\s*(\d+):\s+\+?([^\s]+)\s+(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)`)
+	var list []monitorGeom
+	for _, m := range re.FindAllStringSubmatch(string(out), -1) {
+		w, _ := strconv.Atoi(m[3])
+		h, _ := strconv.Atoi(m[4])
+		x, _ := strconv.Atoi(m[5])
+		y, _ := strconv.Atoi(m[6])
+		list = append(list, monitorGeom{
+			key: m[1], label: m[2], x: x, y: y, w: w, h: h,
+			main: len(list) == 0,
+		})
+	}
+	return list
+}
+
 func (a *App) MonitorList() map[string]interface{} {
-	return map[string]interface{}{"monitors": []interface{}{}, "selected": ""}
+	a.mu.Lock()
+	selected := ""
+	if a.state != nil {
+		selected = strv(a.state["monitor"], "")
+	}
+	a.mu.Unlock()
+
+	monitors := make([]map[string]interface{}, 0, 1)
+	if geos := linuxMonitorGeom(); len(geos) > 0 {
+		for _, g := range geos {
+			cur := selected == g.key || (selected == "" && g.main)
+			monitors = append(monitors, map[string]interface{}{
+				"key": g.key, "label": fmt.Sprintf("%s (%dx%d)", g.label, g.w, g.h),
+				"main": g.main, "current": cur,
+			})
+		}
+	} else if a.ctx != nil {
+		if screens, err := runtime.ScreenGetAll(a.ctx); err == nil {
+			for i, s := range screens {
+				key := strconv.Itoa(i)
+				cur := selected == key || (selected == "" && (s.IsCurrent || s.IsPrimary))
+				monitors = append(monitors, map[string]interface{}{
+					"key": key, "label": fmt.Sprintf("Display %d", i+1), "main": s.IsPrimary, "current": cur,
+				})
+			}
+		}
+	}
+	if selected == "" {
+		for _, m := range monitors {
+			if main, _ := m["main"].(bool); main {
+				if k, ok := m["key"].(string); ok {
+					selected = k
+				}
+				break
+			}
+		}
+	}
+	return map[string]interface{}{"monitors": monitors, "selected": selected}
 }
 
 func (a *App) SetMonitor(key string) map[string]interface{} {
-	return map[string]interface{}{"ok": false, "error": "monitor selection is not supported on this platform yet"}
+	a.mu.Lock()
+	if a.state != nil {
+		a.state["monitor"] = key
+	}
+	a.mu.Unlock()
+	a.saveState()
+	if a.ctx == nil {
+		return map[string]interface{}{"ok": false, "error": "no context"}
+	}
+	if geos := linuxMonitorGeom(); len(geos) > 0 {
+		i, err := strconv.Atoi(key)
+		if err != nil || i < 0 || i >= len(geos) {
+			return map[string]interface{}{"ok": false, "error": "invalid monitor"}
+		}
+		g := geos[i]
+		runtime.WindowSetPosition(a.ctx, g.x, g.y)
+		return map[string]interface{}{"ok": true, "monitor": key}
+	}
+	if screens, err := runtime.ScreenGetAll(a.ctx); err == nil {
+		i, perr := strconv.Atoi(key)
+		if perr != nil || i < 0 || i >= len(screens) {
+			return map[string]interface{}{"ok": false, "error": "invalid monitor"}
+		}
+	}
+	return map[string]interface{}{"ok": true, "monitor": key}
 }

@@ -11,6 +11,8 @@ macOS / Linux support is in development; this version is not released yet and th
 ### Added
 
 -   **Cross-platform build skeleton**: split Windows-only code by platform and add macOS (darwin) and Linux build pipelines. Windows-only capabilities (per-pixel click-through, multi-instance IPC, tray, autostart, fullscreen hiding, DPAPI, etc.) will be ported or gracefully degraded on other platforms step by step
+-   **macOS / Linux system integration (aligning with Windows step by step)**: single instance (flock slot locks), autostart (Linux `autostart.desktop` / macOS `LaunchAgent`), power status (Linux `/sys/class/power_supply`), monitor list and positioning (Linux `xrandr` / Wails screen API), desktop notifications (`notify-send` / `osascript`), Linux `.deb` packaging (`tools/package-linux.sh`)
+-   **Still to come**: tray, per-pixel click-through, fullscreen hiding, Keychain / libsecret secrets, auto-update, packaging (dmg / AppImage)
 
 ## [1.5.6] - 2026-12-14
 

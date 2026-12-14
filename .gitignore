@@ -54,3 +54,6 @@ pet_track.png
 # WSL 本地 go build 产物
 /wails/dafeiyu-wails
 /wails/dafeiyu-wails.exe
+
+# 本地打包临时目录
+/build/

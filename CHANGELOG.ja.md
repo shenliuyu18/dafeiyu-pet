@@ -11,6 +11,8 @@ macOS / Linux 版を開発中です。本バージョンはまだリリースし
 ### 追加
 
 -   **クロスプラットフォームのビルド基盤**：Windows 専用実装をプラットフォームごとに分離し、macOS（darwin）と Linux のビルドパイプラインを追加。Windows 専用機能（ピクセル単位のクリック透過、複数起動 IPC、トレイ、自動起動、全画面時の非表示、DPAPI など）は順次移植または段階的に代替実装します
+-   **macOS / Linux のシステム連携（Windows に順次追従）**：単一インスタンス（flock スロットロック）、自動起動（Linux `autostart.desktop` / macOS `LaunchAgent`）、電源状態（Linux `/sys/class/power_supply`）、マルチモニター一覧と配置（Linux `xrandr` / Wails スクリーン API）、デスクトップ通知（`notify-send` / `osascript`）、Linux `.deb` パッケージング（`tools/package-linux.sh`）
+-   **今後対応**：トレイ、ピクセル単位のクリック透過、全画面時の非表示、Keychain / libsecret の資格情報、自動更新、パッケージング（dmg / AppImage）
 
 ## [1.5.6] - 2026-12-14
 

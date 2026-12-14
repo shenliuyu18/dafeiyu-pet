@@ -11,6 +11,8 @@
 ### 新增
 
 -   **跨平台构建骨架**：把 Windows 专属实现按平台拆分，新增 macOS（darwin）与 Linux 的构建流程；Windows 专属能力（逐像素点击穿透、多开 IPC、托盘、开机自启、全屏隐藏、DPAPI 等）在其它平台将逐步以降级或等价实现补齐
+-   **macOS / Linux 系统集成（逐步对齐 Windows）**：单实例（flock 槽位锁）、开机自启（Linux `autostart.desktop` / macOS `LaunchAgent`）、电源状态（Linux `/sys/class/power_supply`）、多屏列表与定位（Linux `xrandr` / Wails 屏幕 API）、桌面通知（`notify-send` / `osascript`）、Linux `.deb` 打包（`tools/package-linux.sh`）
+-   **仍待补齐**：托盘、逐像素点击穿透、全屏避让、Keychain / libsecret 密钥、自动更新、打包（dmg / AppImage）
 
 ## [1.5.6] - 2026-12-14
 

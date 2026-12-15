@@ -27,6 +27,7 @@ const darwinPointerInterval = 80 * time.Millisecond
 // 窗口创建晚于首次 updateWindowRegion 调用：透明化没成功前允许反复重试。
 var darwinTransparentDone atomic.Bool
 var darwinPointerLoopStarted atomic.Bool
+var darwinNoWindowLogged atomic.Bool
 
 // updateWindowRegion 在 macOS 上没有系统级 Region 可设；点击穿透由
 // darwinPointerLoop 按「鼠标位置 + 命中盒」轮询完成。这里负责把窗口改成真透明，
@@ -43,8 +44,11 @@ func (a *App) applyDarwinTransparent() {
 		if !darwinTransparentDone.Swap(true) {
 			crashLog("darwin", "transparent ok "+platformWindowInfo())
 		}
-	} else {
-		crashLog("darwin", "transparent: no window yet")
+		return
+	}
+	// 80ms 轮询下"还没窗口"是常态，只在第一次记一条，避免日志刷屏。
+	if !darwinNoWindowLogged.Swap(true) {
+		crashLog("darwin", "transparent: waiting for pet window")
 	}
 }
 

@@ -23,16 +23,35 @@ static void dafeiyu_run_on_main(void (^blk)(void)) {
     }
 }
 
+// 状态栏项（NSStatusItem）的窗口也是 NSApp 里的一个窗口。启动早期宠物窗口还未显示时，
+// 它可能是唯一可见的窗口；一旦被当成主窗口去改 opaque/level/collectionBehavior，
+// 状态栏图标就会从菜单栏消失。所有选择逻辑都必须把它排除。
+// 另外要求最小 200×200：状态项 32×24、菜单弹窗都很小，宠物窗口至少 800×600。
+static BOOL dafeiyu_is_status_bar_window(NSWindow *w) {
+    if (!w) return NO;
+    Class cls = NSClassFromString(@"NSStatusBarWindow");
+    if (cls != nil && [w isKindOfClass:cls]) return YES;
+    // 状态栏窗口位于 NSStatusWindowLevel（25）；宠物窗口只用到 floating(3) 及以下。
+    return [w level] >= NSStatusWindowLevel;
+}
+
+static BOOL dafeiyu_is_pet_candidate(NSWindow *w) {
+    if (!w || dafeiyu_is_status_bar_window(w)) return NO;
+    NSRect f = [w frame];
+    return f.size.width >= 200 && f.size.height >= 200;
+}
+
 static NSWindow *dafeiyu_main_window(void) {
     NSWindow *w = [NSApp mainWindow];
-    if (!w) w = [NSApp keyWindow];
-    if (w) return w;
+    if (dafeiyu_is_pet_candidate(w)) return w;
+    w = [NSApp keyWindow];
+    if (dafeiyu_is_pet_candidate(w)) return w;
     // Wails 的窗口不一定成为 main/key（置顶无焦点窗口常见），遍历所有窗口，
-    // 优先取可见的、尺寸最大的（主窗口 800×600 或铺满屏幕，肯定比托盘弹窗大）。
+    // 取可见的、尺寸最大的候选（主窗口 800×600 或铺满屏幕）。
     NSWindow *best = nil;
     CGFloat bestArea = 0;
     for (NSWindow *cand in [NSApp windows]) {
-        if (![cand isVisible]) continue;
+        if (![cand isVisible] || !dafeiyu_is_pet_candidate(cand)) continue;
         NSRect f = [cand frame];
         CGFloat area = f.size.width * f.size.height;
         if (area > bestArea) {

@@ -33,7 +33,7 @@ jobs:
         run: node tools/wails-prepare.js
       - name: 构建 macOS 应用
         working-directory: wails
-        run: wails build -platform darwin/universal -clean
+        run: wails build -platform darwin/amd64 -clean
       - name: 打包 dmg
         run: |
           VERSION="$(node -p "require('./package.json').version")"

@@ -38,7 +38,7 @@ func (a *App) startTray() {
 	trayStartOnce.Do(func() {
 		start, _ := systray.RunWithExternalLoop(a.onTrayReady, func() {})
 		if start != nil {
-			go start()
+			trayStartOnMain(start)
 		}
 	})
 }

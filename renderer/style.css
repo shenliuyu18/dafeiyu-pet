@@ -96,8 +96,16 @@ body.dev-bg {
   outline-offset: 2px;
 }
 
+/* 桌宠本体的键盘焦点框只在用户用键盘导航（body.kbd-nav）时出现：
+   WKWebView 在窗口 show/激活时会自动把焦点给第一个可聚焦元素（#hit），
+   macOS 上会一直显示一圈虚线框（还被系统高亮色染成红色），看着像 bug；
+   Windows 的 WebView2 不会。键盘用户按 Tab 时由 pointer-events.js 加上 kbd-nav。 */
 #hit:focus-visible {
-  outline-style: dashed;
+  outline: none;
+}
+
+body.kbd-nav #hit:focus-visible {
+  outline: 3px dashed #3157e8;
   outline-offset: -5px;
   border-radius: 24px;
 }

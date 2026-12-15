@@ -4,6 +4,12 @@
 
 /** @param {import('../types').InitPayload} st */
 function handleInit(st) {
+  // 主进程所在系统（windows / linux / darwin）。Linux 的 WebKitGTK 播放管线读不了
+  // wails:// 自定义协议的 <video src>（GStreamer 源插件不认识该协议），需要前端转 blob。
+  window.__petPlatform = typeof st.platform === 'string' ? st.platform : '';
+  // macOS 上 WKWebView 不支持 VP9 WebM 的 alpha 通道，构建时会另备 HEVC-with-Alpha
+  // 的 .mov 透明素材；主进程把覆盖到的动作名列在这里（未生成时为空）。
+  if (typeof setMacAlphaList === 'function') setMacAlphaList(st.macAlpha);
   S.satiety = st.satiety;
   S.mood = st.mood;
   S.awake = st.awake;

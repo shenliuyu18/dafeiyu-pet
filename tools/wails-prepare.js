@@ -26,7 +26,7 @@ for (const f of ['index.html', 'style.css', 'archive-memes.js', 'dsh-memes.js', 
   fs.copyFileSync(path.join(srcRenderer, f), path.join(out, f));
 }
 fs.mkdirSync(path.join(out, 'lib'), { recursive: true });
-for (const f of ['format.js', 'i18n.js', 'lines-i18n.js', 'memes-i18n.js', 'meme-gallery-i18n.js', 'ui-i18n.js', 'action-i18n.js', 'pack-action-i18n.js', 'geometry-config.js', 'dialogue-data.js', 'motion.js', 'meme-queue.js', 'bubble-layout.js', 'meme-pool.js', 'anim-actions.js', 'frame-schedule.js', 'power-save.js', 'store-progress.js', 'settings-payload.js', 'time-format.js', 'pet-rect.js', 'region-box.js', 'legacy-pack-sprite.js', 'anim.js']) {
+for (const f of ['format.js', 'i18n.js', 'lines-i18n.js', 'memes-i18n.js', 'meme-gallery-i18n.js', 'ui-i18n.js', 'action-i18n.js', 'pack-action-i18n.js', 'geometry-config.js', 'dialogue-data.js', 'motion.js', 'meme-queue.js', 'bubble-layout.js', 'meme-pool.js', 'anim-actions.js', 'frame-schedule.js', 'power-save.js', 'store-progress.js', 'settings-payload.js', 'time-format.js', 'pet-rect.js', 'region-box.js', 'legacy-pack-sprite.js', 'anim.js', 'media-src.js']) {
   fs.copyFileSync(path.join(srcRenderer, 'lib', f), path.join(out, 'lib', f));
 }
 fs.mkdirSync(path.join(out, 'features'), { recursive: true });
@@ -205,6 +205,7 @@ html = html.replace('<script src="app-state.js"></script>', `<script src="app-st
   html = html.replace('<script src="lib/region-box.js"></script>', `<script src="lib/region-box.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="lib/legacy-pack-sprite.js"></script>', `<script src="lib/legacy-pack-sprite.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="lib/anim.js"></script>', `<script src="lib/anim.js?v=${pkg.version}"></script>`);
+  html = html.replace('<script src="lib/media-src.js"></script>', `<script src="lib/media-src.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/animation-data.js"></script>', `<script src="features/animation-data.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/character-settings.js"></script>', `<script src="features/character-settings.js?v=${pkg.version}"></script>`);
   html = html.replace('<script src="features/fs-diag.js"></script>', `<script src="features/fs-diag.js?v=${pkg.version}"></script>`);

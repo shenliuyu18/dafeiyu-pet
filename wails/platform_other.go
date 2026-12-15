@@ -214,7 +214,9 @@ func (a *App) showPetWindow(forced bool) {
 	// 显示后立即按当前/兜底命中盒设置 X11 输入区域，避免透明区抢鼠标；
 	// 稍后再刷一次，覆盖窗口映射完成后系统可能重置形状的情况。
 	a.updateWindowRegion(true)
+	// 窗口显示 / 尺寸变化后 WKWebView 的不透明背景可能被重置，透明化要再跑一次。
 	time.AfterFunc(300*time.Millisecond, func() { a.updateWindowRegion(true) })
+	time.AfterFunc(1200*time.Millisecond, func() { a.updateWindowRegion(true) })
 }
 
 func (a *App) showInactive() { a.showPetWindow(true) }
@@ -224,7 +226,11 @@ func (a *App) applyInteractive() {}
 func (a *App) applyFocusable(on bool) {}
 
 // SetupWindow 与 Windows 的 2.5s 兜底对齐：前端未及时报到首帧时也要把窗口显示出来。
+// 另外非 Windows 没有 Windows 那样的"铺满工作区的整屏画布"初始化逻辑，窗口默认是
+// 800×600；宠物坐标、气泡定位都按整块工作区换算，窗口不铺满就会错位（气泡跑到窗口
+// 角落）。这里在显示前把窗口挪到主屏工作区并撑满，与 Windows 语义对齐。
 func (a *App) SetupWindow() {
+	a.fillWorkArea()
 	go func() {
 		time.Sleep(3 * time.Second)
 		a.mu.Lock()
@@ -234,6 +240,38 @@ func (a *App) SetupWindow() {
 			a.showPetWindow(true)
 		}
 	}()
+}
+
+// fillWorkArea 把窗口铺满主屏。非 Windows 用 Wails 的屏幕信息接口拿尺寸，
+// 失败时保持原尺寸，不影响启动。Wails 的 Screen 不带原点坐标，单屏场景直接用
+// (0,0)；多屏由设置里的"显示器"下拉单独处理（moveToMonitor）。
+func (a *App) fillWorkArea() {
+	if a.ctx == nil {
+		return
+	}
+	screens, err := runtime.ScreenGetAll(a.ctx)
+	if err != nil || len(screens) == 0 {
+		return
+	}
+	target := screens[0]
+	for i := range screens {
+		if screens[i].IsPrimary {
+			target = screens[i]
+			break
+		}
+	}
+	w, h := target.Size.Width, target.Size.Height
+	if w <= 0 || h <= 0 {
+		w, h = target.Width, target.Height
+	}
+	if w <= 0 || h <= 0 {
+		return
+	}
+	runtime.WindowSetPosition(a.ctx, 0, 0)
+	runtime.WindowSetSize(a.ctx, w, h)
+	a.mu.Lock()
+	a.workArea = RECT{Left: 0, Top: 0, Right: int32(w), Bottom: int32(h)}
+	a.mu.Unlock()
 }
 
 func (a *App) cursorLoop() {}
@@ -309,14 +347,18 @@ func mouseClick(button string) {}
 
 func (a *App) DebugState() map[string]interface{} {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return map[string]interface{}{
+	out := map[string]interface{}{
 		"platform":    "unix",
 		"slot":        instanceSlot,
 		"visible":     !a.hidden,
 		"regionBoxes": a.regionBoxes,
 		"hitBox":      a.hitBox,
 	}
+	a.mu.Unlock()
+	if info := platformWindowInfo(); info != "" {
+		out["windowInfo"] = info
+	}
+	return out
 }
 
 // ---------------- 托盘 / 通知 ----------------

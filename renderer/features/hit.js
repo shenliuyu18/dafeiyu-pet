@@ -72,6 +72,13 @@ function petRenderBox() {
     maskCache = { at: now, src, pose: kind, alpha: null };
     return null;
   }
+  // WebKitGTK（Linux）把 VP9-alpha 解码到 canvas 时会丢失透明通道（采样全是 alpha=255），
+  // 得到的包围盒就是整块画布，反而把命中区撑到 410×252。Linux 上改为不按像素取盒、
+  // 直接用 #hit 命中框 + 固定外扩，点击穿透仍然精确到角色附近。
+  if (window.__petPlatform === 'linux' && kind === 'video') {
+    maskCache = { at: now, src, pose: kind, alpha: null };
+    return null;
+  }
   maskCache = { at: now, src, pose: kind, alpha };
   return boxFromAlpha(rect, alpha, flipEl.classList.contains('left'));
 }

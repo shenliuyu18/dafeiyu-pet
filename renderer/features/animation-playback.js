@@ -50,6 +50,38 @@ function poseForName(name) {
   return ch.map[name] || pick(ch.fallback);
 }
 
+// Linux 的 WebKitGTK 播放管线（GStreamer）读不了 wails:// 自定义协议的 <video src>，
+// 会直接报 FormatError（MEDIA_ERR_SRC_NOT_SUPPORTED）。同一页面里 fetch() 拿同一份资源
+// 正常（200/206 video/webm），而 blob: URL 可以正常解码。所以在 Linux 上先把动画
+// fetch 成 Blob，再用 blob: URL 喂给 <video>。其它平台直接返回原地址，行为不变。
+const MEDIA_BLOB_CACHE_MAX = 24;
+const mediaBlobCache = new Map(); // 源地址 -> Promise<blobUrl>
+function needsBlobMedia() {
+  return window.PetLib.mediaSrc.needsBlobMedia(window.__petPlatform);
+}
+function resolveMediaSrc(src) {
+  if (!needsBlobMedia() || !src) return Promise.resolve(src);
+  let p = mediaBlobCache.get(src);
+  if (!p) {
+    p = fetch(src).then((r) => {
+      if (!r.ok) throw new Error('media fetch ' + r.status);
+      return r.blob();
+    }).then((b) => URL.createObjectURL(b));
+    mediaBlobCache.set(src, p);
+    // 加载失败要把缓存项摘掉，否则下次一直命中这个 rejected Promise 永不重试。
+    p.catch(() => { if (mediaBlobCache.get(src) === p) mediaBlobCache.delete(src); });
+    if (mediaBlobCache.size > MEDIA_BLOB_CACHE_MAX) {
+      const oldest = mediaBlobCache.keys().next().value;
+      if (oldest !== undefined && oldest !== src) {
+        const oldP = mediaBlobCache.get(oldest);
+        mediaBlobCache.delete(oldest);
+        oldP.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+      }
+    }
+  }
+  return p;
+}
+
 let videoSwapSeq = 0;
 
 // 双 video 预载：在隐藏元素上加载新动作，等首帧真正可用后再交换可见性，
@@ -92,8 +124,11 @@ function playAnimDouble(name, src, loop) {
     prev.classList.add('active');
     vidEl = prev;
     prev.loop = !!loop;
-    prev.src = src;
-    startVideo();
+    resolveMediaSrc(src).then((out) => {
+      if (curAnim !== name) return;
+      prev.src = out;
+      startVideo();
+    }, () => { if (curAnim === name) { prev.src = src; startVideo(); } });
   };
 
   next.addEventListener('loadeddata', () => {
@@ -107,13 +142,42 @@ function playAnimDouble(name, src, loop) {
     }
   }, { once: true });
   next.addEventListener('error', fallback, { once: true });
-  next.src = src;
-  try { next.load(); } catch { /* ignore */ }
+  const startNext = (out) => {
+    if (settled || token !== videoSwapSeq || curAnim !== name) return;
+    next.src = out;
+    try { next.load(); } catch { /* ignore */ }
+  };
+  if (needsBlobMedia()) {
+    resolveMediaSrc(src).then(startNext, fallback);
+  } else {
+    startNext(src);
+  }
   setTimeout(() => { if (!settled) fallback(); }, 1200);
 }
 
+// 动画文件路径：形象包用 animFile；macOS 上如果该动作有 HEVC-with-Alpha 的 .mov
+// 透明素材（CI 生成的 assets/anims-mac/manifest.json 名单），优先用它 ——
+// WKWebView 不支持 VP9 WebM 的透明通道，会渲染成黑底。其它平台仍用 .webm。
+// 具体选择逻辑在 renderer/lib/media-src.js（纯函数，单测覆盖）。
+let macAlphaSet = null; // Set<string> | null；init 里由 st.macAlpha 填充
+function setMacAlphaList(list) {
+  macAlphaSet = Array.isArray(list) && list.length ? new Set(list) : null;
+}
+function animSrc(name) {
+  return window.PetLib.mediaSrc.animSrc({
+    name,
+    animDir,
+    baseDir: ANIM_DIR,
+    macDir: '../assets/anims-mac/',
+    file: animFile[name],
+    dir: plusSrc[name],
+    platform: window.__petPlatform,
+    macAlpha: macAlphaSet ? Array.from(macAlphaSet) : null,
+  });
+}
+
 function playAnim(pool, loop, restart) {
-  const name = Array.isArray(pool) ? pick(pool) : pool;
+  let name = Array.isArray(pool) ? pick(pool) : pool;
   const ch = charNow();
   if (ch.kind === 'sprite') {
     playSprite(name, loop, restart);
@@ -125,6 +189,13 @@ function playAnim(pool, loop, restart) {
     refreshFlip();
     setPose(poseForName(name), true);
     return;
+  }
+  // macOS 上只有 HEVC 名单里的动作能真透明（其余 webm 会黑底）。CI 会把内置动画
+  // 全量转成 .mov，但万一某个动作缺素材（转码失败/新增动作未覆盖），这里回退到
+  // 名单里最接近的待机动作，保证不出现黑底。形象包不走这条路（保持各自动作）。
+  if (animDir === ANIM_DIR && window.__petPlatform === 'darwin' && macAlphaSet && !macAlphaSet.has(name)) {
+    const alt = window.PetLib.mediaSrc.transparentName(name, 'darwin', Array.from(macAlphaSet), ANIM.idle);
+    if (alt && alt !== name) name = alt;
   }
   if (name === curAnim) {
     if (!restart) return;
@@ -139,7 +210,7 @@ function playAnim(pool, loop, restart) {
   refreshFlip();
   snapshotFrame();
   vidEl.loop = !!loop;
-  const src = animFile[name] || (plusSrc[name] || animDir) + name + '.webm';
+  const src = animSrc(name);
   if (doubleVideoOn() && !document.hidden && !powerIdle) {
     playAnimDouble(name, src, loop);
     return;
@@ -147,15 +218,20 @@ function playAnim(pool, loop, restart) {
   // 换源会让 <video> 立刻变成空白；部分机器上解码器初始化会把渲染线程堵住几百毫秒
   // （实测 raf-gap 889ms、此时 readyState=1 / currentTime=0），同步换源就正好露出空白。
   // 先让浏览器把快照合成出去（下一个任务再换源），空白窗口就被旧帧盖住了。
-  setTimeout(() => {
+  const applySrc = (out) => {
     if (curAnim !== name) return; // 期间又切了别的动作
     window.__lastSrcAt = performance.now();
     window.__lastSrcAnim = name;
     const t0 = performance.now();
-    vidEl.src = src;
+    vidEl.src = out;
     startVideo();
     const cost = performance.now() - t0;
     if (cost > 150) reportVisualStall('src-slow', `ms=${cost.toFixed(0)} anim=${name} rs=${vidEl.readyState}`);
+  };
+  setTimeout(() => {
+    if (curAnim !== name) return; // 期间又切了别的动作
+    if (!needsBlobMedia()) { applySrc(src); return; }
+    resolveMediaSrc(src).then(applySrc, () => { if (curAnim === name) applySrc(src); });
   }, 0);
   // 换成新动画后，上一段动画的 alpha 形状还挂在 Region 上（缓存兜底）。
   // 等新动画首帧可用就立刻按它的真实形状上报一次，避免切换瞬间边缘被裁。
@@ -204,7 +280,7 @@ function playOnce(pool, restart) {
       vidEl.addEventListener('loadedmetadata', arm, { once: true });
       // 换源已推迟到下一个任务；此时 readyState/duration 还是上一段视频的，
       // 直接 arm 会按旧时长提前结束新动作。只有确认 currentSrc 已经是这段动画才立刻计时。
-      const wantBase = String(animFile[curAnim] || ((plusSrc[curAnim] || animDir) + curAnim + '.webm')).split('/').pop();
+      const wantBase = String(animSrc(curAnim)).split('/').pop();
       let srcBase = '';
       try { srcBase = decodeURIComponent(vidEl.currentSrc || '').split('/').pop(); } catch { srcBase = ''; }
       if (vidEl.readyState >= 1 && srcBase === wantBase) arm();

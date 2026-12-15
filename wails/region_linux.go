@@ -235,3 +235,6 @@ func x11ShapeWorker() {
 		C.apply_input_shape_frame(dpy, win, C.int(len(rects)/4), (*C.int)(unsafe.Pointer(&coords[0])))
 	}
 }
+
+// platformWindowInfo 在 Linux 上没有对应实现（Windows/macOS 才有原生窗口句柄体系）。
+func platformWindowInfo() string { return "" }

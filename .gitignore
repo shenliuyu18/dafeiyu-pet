@@ -57,3 +57,9 @@ pet_track.png
 
 # 本地打包临时目录
 /build/
+
+# macOS 透明素材（HEVC with Alpha .mov，由 macOS CI 用 tools/pipeline/encode_hevc_alpha.sh 生成）
+assets/anims-mac/
+
+# 本地实机验证临时产物（脚本、截图、安装包）
+/verify-downloads/

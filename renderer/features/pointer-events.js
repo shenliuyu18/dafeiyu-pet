@@ -12,6 +12,15 @@ hitEl.addEventListener('click', (e) => {
 // 不忽略它的话，菜单会被二次定位，或按「点到面板外」被立刻关掉。
 let menuKeyAt = 0;
 
+// 只有真的用键盘导航（Tab）时才让 #hit 显示虚线焦点框。WKWebView 在窗口激活时会把
+// 焦点自动给到 #hit，不区分来源就会一直挂一圈焦点框（详见 style.css）。
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') document.body.classList.add('kbd-nav');
+}, true);
+document.addEventListener('pointerdown', () => {
+  document.body.classList.remove('kbd-nav');
+}, true);
+
 document.addEventListener('keydown', (e) => {
   if (modalOpen()) return;
   if (e.key === 'Escape') {

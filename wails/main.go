@@ -270,8 +270,11 @@ func main() {
 			WebviewUserDataPath:               ensureWebviewDataDir(),
 		},
 		Mac: &mac.Options{
+			// 透明窗口由 region_darwin.m 直接改 NSWindow（setOpaque:NO + clearColor）完成：
+			// Wails 的 WindowIsTranslucent 在 macOS 上只是加一层 NSVisualEffectView 毛玻璃，
+			// 反而会把窗口盖成不透明的白底，所以这里必须关掉它。
 			WebviewIsTransparent: true,
-			WindowIsTranslucent:  true,
+			WindowIsTranslucent:  false,
 		},
 		Linux: &linux.Options{
 			WindowIsTranslucent: true,

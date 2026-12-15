@@ -29,6 +29,26 @@ jobs:
         run: |
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 确认 ffmpeg 可用
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            brew install ffmpeg
+          fi
+          ffmpeg -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
+      - name: 生成 macOS 透明素材（HEVC with Alpha）
+        # WKWebView 不支持 VP9 WebM 的 alpha 通道（透明区渲染成黑底）。
+        # 这里把内置动画另转一份 HEVC-with-Alpha 的 .mov（苹果原生支持），
+        # 放进 assets/anims-mac/ 并写 manifest.json；主进程把名单传给前端，
+        # 前端在 macOS 上优先用 .mov。转码只在 macOS 构建时发生，别的平台不受影响。
+        run: |
+          zsh tools/pipeline/encode_hevc_alpha.sh assets/anims assets/anims-mac
+          node -e "
+            const fs = require('fs');
+            const dir = 'assets/anims-mac';
+            const names = fs.readdirSync(dir).filter((f) => f.endsWith('.mov')).map((f) => f.slice(0, -4)).sort();
+            fs.writeFileSync(dir + '/manifest.json', JSON.stringify(names));
+            console.log('macOS 透明素材:', names.length, '个');
+          "
       - name: 生成前端资源
         run: node tools/wails-prepare.js
       - name: 构建 macOS 应用

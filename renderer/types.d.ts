@@ -89,6 +89,7 @@ export interface InitPayload {
   };
   version?: string;
   appName?: string;
+  platform?: string;
   pos?: { x: number; y: number };
   pomodoro?: { running: boolean; rest?: boolean; remainMs?: number; totalMs?: number };
   apiKeys?: Record<string, boolean>;

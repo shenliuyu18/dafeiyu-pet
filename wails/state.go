@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 )
@@ -329,11 +330,29 @@ func (a *App) petStatus() map[string]interface{} {
 		"version":   Version,
 		"appName":   appName(),
 		"variant":   Variant,
+		"platform":  goruntime.GOOS,
+		"macAlpha":  macAlphaList(),
 		"instance":  a.InstanceInfo(),
 		"apiKeys":   a.apiKeysConfigured(),
 		"ledger":    ledgerOut,
 		"companion": a.companionSnapshot(),
 	}
+}
+
+// macAlphaList 返回 macOS 专用透明素材（HEVC-with-Alpha .mov）覆盖的动画名列表。
+// WKWebView 不支持 VP9 WebM 的 alpha 通道（透明区渲染成黑底），macOS 构建时由 CI
+// 用 tools/pipeline/encode_hevc_alpha.sh 另转一份 .mov 放进 assets/anims-mac/，
+// 并写一份 manifest.json；这里读出来告诉前端哪些动作可以直接用 .mov。
+func macAlphaList() []string {
+	b, err := readAsset("assets/anims-mac/manifest.json")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	if json.Unmarshal(b, &names) != nil {
+		return nil
+	}
+	return names
 }
 
 // 内置字体名或 custom:<文件名>；自定义字体文件被删掉时回落到默认软糖体。

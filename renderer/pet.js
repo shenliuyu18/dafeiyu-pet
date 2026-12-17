@@ -261,7 +261,10 @@ function bindVideoEvents(el) {
   el.addEventListener('playing', () => {
     if (el !== vidEl) return; // 预载中的备用视频不撤快照
     hideSnapWhenReady();
-    if (typeof refreshSnapCoverAsync === 'function') refreshSnapCoverAsync();
+    // canvas 呈现模式下画布由 rVFC 逐帧更新，不再用 createImageBitmap 异步覆盖
+    if (typeof canvasVideoOn !== 'function' || !canvasVideoOn()) {
+      if (typeof refreshSnapCoverAsync === 'function') refreshSnapCoverAsync();
+    }
   });
   el.addEventListener('error', () => {
     if (el !== vidEl) return;

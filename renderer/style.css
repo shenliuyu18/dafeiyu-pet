@@ -354,6 +354,19 @@ body.pet-ready #pet {
   filter: saturate(0.7) brightness(0.95);
 }
 
+/* macOS HEVC-alpha .mov 由 #petSnap canvas 呈现（见 runtime.js 的 canvasVideoMode）：
+   <video> 只做解码源、不能直接合成，否则 WKWebView 会画出不透明灰块或不出画。 */
+body.canvas-video #petVid,
+body.canvas-video #petVidB {
+  opacity: 0;
+}
+body.canvas-video #petSnap {
+  display: block;
+}
+body.canvas-video.hungry #petSnap {
+  filter: saturate(0.7) brightness(0.95);
+}
+
 .eat #squash {
   animation: chew 0.3s ease-in-out 4 alternate;
 }

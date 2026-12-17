@@ -29,6 +29,7 @@ function applyCharacter(id, save) {
   pickerBuilt = false;
   pickerBody.innerHTML = '';
   if (prevKind === 'video' || prevKind === 'pack') releaseVideo();
+  if (kind !== 'video' && kind !== 'pack' && typeof setCanvasVideoMode === 'function') setCanvasVideoMode(false);
   if (kind === 'video' || kind === 'pack') {
     petImgEl.removeAttribute('src');
     petSpriteEl.getContext('2d').clearRect(0, 0, SPRITE.cellW, SPRITE.cellH);

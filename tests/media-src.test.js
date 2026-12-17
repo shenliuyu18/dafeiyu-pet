@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { animSrc, needsBlobMedia, transparentName } = require('../renderer/lib/media-src.js');
+const { animSrc, needsBlobMedia, transparentName, needsCanvasVideo } = require('../renderer/lib/media-src.js');
 
 const BASE = '../assets/anims/';
 
@@ -55,4 +55,14 @@ test('其它平台不改动作名', () => {
 });
 test('macOS 名单为空时不改（旧构建/未生成素材）', () => {
   assert.equal(transparentName('三球抛接', 'darwin', []), '三球抛接');
+});
+
+test('macOS 的 .mov 走 canvas 呈现，其它素材/平台不走', () => {
+  assert.equal(needsCanvasVideo('darwin', '../assets/anims-mac/待机呼吸休闲.mov'), true);
+  assert.equal(needsCanvasVideo('darwin', 'wails://assets/assets/anims-mac/a.mov?v=1'), true);
+  assert.equal(needsCanvasVideo('darwin', '../assets/anims/待机呼吸休闲.webm'), false);
+  assert.equal(needsCanvasVideo('windows', '../assets/anims-mac/待机呼吸休闲.mov'), false);
+  assert.equal(needsCanvasVideo('linux', '../assets/anims-mac/待机呼吸休闲.mov'), false);
+  assert.equal(needsCanvasVideo('', '.mov'), false);
+  assert.equal(needsCanvasVideo('darwin', ''), false);
 });

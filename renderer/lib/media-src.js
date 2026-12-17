@@ -61,7 +61,19 @@
     return platform === 'linux';
   }
 
-  const api = { animSrc, needsBlobMedia, transparentName };
+  /**
+   * macOS 的 HEVC-with-Alpha .mov 不能直接由 WKWebView 的 <video> 层合成
+   * （暂停时整块不透明灰、播放时不出画），但 drawImage 到 2D canvas 能拿到正确的 alpha。
+   * 所以 darwin 上播放 .mov 时改由 canvas 逐帧呈现。
+   * @param {string} platform
+   * @param {string} [src]
+   * @returns {boolean}
+   */
+  function needsCanvasVideo(platform, src) {
+    return platform === 'darwin' && /\.mov(?:[?#]|$)/i.test(String(src || ''));
+  }
+
+  const api = { animSrc, needsBlobMedia, transparentName, needsCanvasVideo };
   root.PetLib = root.PetLib || {};
   root.PetLib.mediaSrc = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

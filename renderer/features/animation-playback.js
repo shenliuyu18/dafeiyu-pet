@@ -41,6 +41,7 @@ function releaseVideo() {
   vidElB.classList.remove('active');
   vidElA.classList.add('active');
   vidEl = vidElA;
+  if (typeof setCanvasVideoMode === 'function') setCanvasVideoMode(false);
   hideSnap();
 }
 
@@ -112,6 +113,7 @@ function playAnimDouble(name, src, loop) {
     vfWatchFrom = performance.now();
     const pr = next.play();
     if (pr && pr.catch) pr.catch(() => {});
+    if (typeof restartCanvasVideoPump === 'function') restartCanvasVideoPump();
     hideSnapWhenReady();
     reportRegionNow(true);
   };
@@ -123,6 +125,7 @@ function playAnimDouble(name, src, loop) {
     next.classList.add('hide');
     prev.classList.add('active');
     vidEl = prev;
+    if (typeof restartCanvasVideoPump === 'function') restartCanvasVideoPump();
     prev.loop = !!loop;
     resolveMediaSrc(src).then((out) => {
       if (curAnim !== name) return;
@@ -208,9 +211,12 @@ function playAnim(pool, loop, restart) {
   curAnim = name;
   curNoMirror = NO_MIRROR.has(name);
   refreshFlip();
+  const src = animSrc(name);
+  if (typeof setCanvasVideoMode === 'function') {
+    setCanvasVideoMode(window.PetLib.mediaSrc.needsCanvasVideo(window.__petPlatform, src));
+  }
   snapshotFrame();
   vidEl.loop = !!loop;
-  const src = animSrc(name);
   if (doubleVideoOn() && !document.hidden && !powerIdle) {
     playAnimDouble(name, src, loop);
     return;

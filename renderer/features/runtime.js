@@ -3,6 +3,73 @@
  */
 
 let snapDrawn = false;
+
+// macOS 的 HEVC-with-Alpha .mov 在 WKWebView 里不能由 <video> 层正确合成
+// （暂停时整块不透明灰、播放时不出画），但 drawImage 到 2D canvas 能拿到正确的 alpha。
+// 所以 darwin 上播放 .mov 时改由 #petSnap 逐帧呈现，<video> 只当解码源（CSS 隐藏）。
+let canvasVideoMode = false;
+let canvasVideoPumpGen = 0;
+function canvasVideoOn() { return canvasVideoMode; }
+
+function canvasVideoDrawFrame() {
+  if (!petSnap || !snapCtx) return false;
+  const v = vidEl;
+  if (!v || v.readyState < 2 || !v.videoWidth) return false;
+  if (petSnap.width !== v.videoWidth || petSnap.height !== v.videoHeight) {
+    petSnap.width = v.videoWidth;
+    petSnap.height = v.videoHeight;
+  }
+  snapCtx.clearRect(0, 0, petSnap.width, petSnap.height);
+  const t0 = performance.now();
+  snapCtx.drawImage(v, 0, 0, petSnap.width, petSnap.height);
+  const cost = performance.now() - t0;
+  if (cost > 150) {
+    // 视频帧回读偶尔会很慢（GPU 正忙时），这一下会直接卡住主线程
+    reportVisualStall('snap-slow', `ms=${cost.toFixed(0)} rs=${v.readyState}`);
+  }
+  snapDrawn = true;
+  petSnap.classList.remove('hide');
+  return true;
+}
+
+// 每出一个新帧就画一次；暂停时没有新帧，最后一帧留在画布上。
+function restartCanvasVideoPump() {
+  if (!canvasVideoMode) return;
+  const gen = ++canvasVideoPumpGen;
+  const v = vidEl;
+  const step = () => {
+    if (!canvasVideoMode || gen !== canvasVideoPumpGen || v !== vidEl) return;
+    canvasVideoDrawFrame();
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      v.requestVideoFrameCallback(step);
+    } else {
+      requestAnimationFrame(step);
+    }
+  };
+  if (typeof v.requestVideoFrameCallback === 'function') {
+    v.requestVideoFrameCallback(step);
+  } else {
+    requestAnimationFrame(step);
+  }
+}
+
+function setCanvasVideoMode(on) {
+  on = !!on && !!(petSnap && snapCtx);
+  if (on === canvasVideoMode) return;
+  canvasVideoMode = on;
+  canvasVideoPumpGen++;
+  document.body.classList.toggle('canvas-video', on);
+  if (on) {
+    canvasVideoDrawFrame();
+    restartCanvasVideoPump();
+  } else if (snapCtx) {
+    // 离开 canvas 呈现：清空旧帧并收起画布，之后交给普通快照流程
+    snapCtx.clearRect(0, 0, petSnap.width, petSnap.height);
+    snapDrawn = false;
+    petSnap.classList.add('hide');
+  }
+}
+
 function drawSnapFrame(show) {
   if (!petSnap) return false;
   if (vidEl.readyState >= 2 && vidEl.videoWidth) {
@@ -31,7 +98,7 @@ function drawSnapFrame(show) {
     // 安全兜底：万一新视频一直不 playing / 不出帧，1.5s 后收起旧画面，避免永久盖着
     clearTimeout(snapHideTimer);
     snapHideTimer = setTimeout(() => {
-      if (petSnap) petSnap.classList.add('hide');
+      if (petSnap && !canvasVideoMode) petSnap.classList.add('hide');
     }, 1500);
   }
   return true;
@@ -86,6 +153,7 @@ function showSnapCover() {
 }
 
 function hideSnap() {
+  if (canvasVideoMode) return; // canvas 呈现模式下画布就是当前画面，不能收
   if (petSnap) petSnap.classList.add('hide');
 }
 
@@ -97,6 +165,11 @@ let snapHideTimer = 0;
 let snapShownAt = 0;
 let snapFrameSeen = false;
 function hideSnapWhenReady() {
+  if (canvasVideoMode) {
+    // canvas 呈现模式：playing 后画布保持可见，补画当前帧即可
+    canvasVideoDrawFrame();
+    return;
+  }
   // 没有快照可撤时（首帧播放、或已经撤过）不要起兜底计时，否则会误报 snap-hold
   if (!petSnap || petSnap.classList.contains('hide')) return;
   clearTimeout(snapHideTimer);

@@ -204,10 +204,22 @@ func (a *App) windowVisible() bool {
 }
 
 func (a *App) showPetWindow(forced bool) {
+	// macOS：启动/显示时前台已是全屏应用 → 先不露头，置 fsHidden 等退出全屏后再显示。
+	// 这样和 Windows 语义一致（见 win32.go showPetWindowLocked 的 suppress 分支）。
+	if goruntime.GOOS == "darwin" && a.fullscreenEnabled() && probeDarwinFullscreen().active {
+		a.mu.Lock()
+		a.hidden = false
+		a.darwinSuppressFullscreenLocked()
+		a.mu.Unlock()
+		return
+	}
 	a.mu.Lock()
 	a.hidden = false
 	a.shown = true
 	a.mu.Unlock()
+	// macOS 只有在「从全屏隐藏恢复」时才走 darwinSetPetVisible（g_petWindow 已缓存，
+	// 且不能 activate 抢焦点）；启动/手动显示走 Wails 的 WindowShow —— 它直接用
+	// Wails 自己的 mainWindow，窗口隐藏（StartHidden）时也能正确显示出来。
 	if a.ctx != nil {
 		runtime.WindowShow(a.ctx)
 	}
@@ -383,90 +395,7 @@ func (a *App) toggleVisible() {
 	}
 }
 
-// ---------------- 全屏避让（先不做） ----------------
-
-// x11ActiveFullscreen 读取 EWMH 前台窗口是否处于全屏（Linux/X11）。
-func x11ActiveFullscreen() bool {
-	if goruntime.GOOS == "darwin" {
-		return false
-	}
-	out, err := exec.Command("xprop", "-root", "_NET_ACTIVE_WINDOW").Output()
-	if err != nil {
-		return false
-	}
-	s := string(out)
-	i := strings.Index(s, "#")
-	if i < 0 {
-		return false
-	}
-	id := strings.TrimSpace(s[i+1:])
-	if id == "" || id == "0x0" {
-		return false
-	}
-	st, err := exec.Command("xprop", "-id", id, "_NET_WM_STATE").Output()
-	if err != nil {
-		return false
-	}
-	return strings.Contains(string(st), "_NET_WM_STATE_FULLSCREEN")
-}
-
-func (a *App) restoreFromFullscreen() {
-	a.mu.Lock()
-	was := a.fsHidden
-	a.fsHidden = false
-	a.mu.Unlock()
-	if was {
-		a.showPetWindow(true)
-	}
-}
-
-func (a *App) fullscreenLoop() {
-	if goruntime.GOOS == "darwin" {
-		return
-	}
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for range t.C {
-		a.mu.Lock()
-		if a.quitting {
-			a.mu.Unlock()
-			return
-		}
-		enabled := true
-		if a.state != nil {
-			enabled = boolv(a.state["fullscreenHide"], true)
-		}
-		hidden := a.fsHidden
-		busy := a.panelOpen || a.dragging
-		a.mu.Unlock()
-		if !enabled {
-			if hidden {
-				a.restoreFromFullscreen()
-			}
-			continue
-		}
-		if x11ActiveFullscreen() {
-			if !hidden && !busy {
-				a.mu.Lock()
-				a.fsHidden = true
-				a.mu.Unlock()
-				a.hideWindow()
-			}
-		} else if hidden {
-			a.restoreFromFullscreen()
-		}
-	}
-}
-
-func (a *App) FullscreenDiagnostics() map[string]interface{} {
-	return map[string]interface{}{
-		"enabled": false, "active": false, "signal": "unsupported",
-		"hidden": false, "fsHidden": false,
-		"hits": 0, "clears": 0, "confirmTicks": 0, "clearTicks": 0,
-		"restoreDelayMs": 0, "rehideDelayMs": 0,
-		"entries": []interface{}{},
-	}
-}
+// 全屏避让在平台文件里实现：Linux/X11 见 fullscreen_linux.go，macOS 见 fullscreen_darwin.go。
 
 func (a *App) selfHealWindow() bool { return false }
 

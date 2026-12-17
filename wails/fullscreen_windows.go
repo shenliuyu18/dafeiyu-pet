@@ -31,15 +31,7 @@ type monitorInfo struct {
 	DwFlags   uint32
 }
 
-// fullscreenProbe 是一次前台窗口探测的完整结果，供判定与诊断记录共用。
-type fullscreenProbe struct {
-	active  bool
-	signal  string // 这次判定依据：QUNS_D3D / QUNS_BUSY+几何 / 几何
-	quns    uint32
-	hasQuns bool
-	class   string
-	rect    string
-}
+// fullscreenProbe 见 fullscreen_common.go（平台无关）。
 
 var (
 	dwmapi = windows.NewLazySystemDLL("dwmapi.dll")
@@ -71,10 +63,6 @@ var shellWindowClasses = map[string]bool{
 	"XamlExplorerHostIslandWindow": true,
 	"CabinetWClass":                true,
 	"ExploreWClass":                true,
-}
-
-func (a *App) fullscreenEnabled() bool {
-	return a.getBool("fullscreenHide", true)
 }
 
 func (a *App) fullscreenLoop() {
@@ -266,47 +254,7 @@ func (a *App) pollFullscreen() {
 	}
 }
 
-func fsDecisionName(d fullscreenDecision) string {
-	switch d {
-	case fsDecisionHide:
-		return "hide"
-	case fsDecisionRestore:
-		return "restore"
-	}
-	return "none"
-}
-
-func fsLogEntry(now time.Time, p fullscreenProbe, d fullscreenDecision, note string, petHidden, fsHidden bool) map[string]interface{} {
-	quns := interface{}(nil)
-	if p.hasQuns {
-		quns = p.quns
-	}
-	action := fsDecisionName(d)
-	if note != "" {
-		action = note
-	}
-	return map[string]interface{}{
-		"t":         now.Format("15:04:05"),
-		"active":    p.active,
-		"signal":    p.signal,
-		"quns":      quns,
-		"class":     p.class,
-		"rect":      p.rect,
-		"action":    action,
-		"petHidden": petHidden,
-		"fsHidden":  fsHidden,
-	}
-}
-
-// appendFSLocked 追加一条判定记录，只保留最近 fullscreenLogLimit 条。
-func (a *App) appendFSLocked(entry map[string]interface{}) {
-	a.fsLast = boolv(entry["active"], false)
-	a.fsHasLast = true
-	a.fsLog = append(a.fsLog, entry)
-	if len(a.fsLog) > fullscreenLogLimit {
-		a.fsLog = a.fsLog[len(a.fsLog)-fullscreenLogLimit:]
-	}
-}
+// fsDecisionName / fsLogEntry / appendFSLocked 见 fullscreen_common.go。
 
 // FullscreenDiagnostics 返回全屏避让的当前状态与最近判定记录，用于 issue #2 自查。
 func (a *App) FullscreenDiagnostics() map[string]interface{} {

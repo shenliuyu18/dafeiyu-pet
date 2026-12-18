@@ -2,7 +2,12 @@
 
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestLinuxFullscreenTickManualHiddenNotResurrected(t *testing.T) {
 	a := &App{}
@@ -103,5 +108,27 @@ func TestLinuxFullscreenDiagnosticsReportsRealState(t *testing.T) {
 	d = a.FullscreenDiagnostics()
 	if d["enabled"] != false || d["fsHidden"] != false {
 		t.Fatalf("diagnostics should follow disabled state, got %+v", d)
+	}
+}
+
+func TestLinuxXpropMissingLogsOnce(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", filepath.Join(dir, "no-bin"))
+	t.Setenv("TEMP", dir)
+	xpropUnavailableLogged.Store(false)
+
+	if x11ActiveFullscreen() {
+		t.Fatal("missing xprop should report not fullscreen")
+	}
+	if x11ActiveFullscreen() {
+		t.Fatal("missing xprop should report not fullscreen")
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "dafeiyu-error.log"))
+	if err != nil {
+		t.Fatalf("expected one log line when xprop is missing: %v", err)
+	}
+	if n := strings.Count(string(data), "xprop"); n != 1 {
+		t.Fatalf("xprop-missing log should appear exactly once, got %d:\n%s", n, data)
 	}
 }

@@ -39,7 +39,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: shenliuyu <shenliuyu18@users.noreply.github.com>
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0, x11-utils
 Description: 大肥鱼桌宠 (desktop pet)
  A blue fish desktop companion built with Wails + WebKitGTK.
 EOF

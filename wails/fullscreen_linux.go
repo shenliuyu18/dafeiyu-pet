@@ -6,16 +6,35 @@ package main
 // （Linux 仍用简化版轮询，不接 fullscreenHysteresis；macOS 见 fullscreen_darwin.go。）
 
 import (
+	"errors"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+// xpropUnavailableLogged 保证「xprop 缺失」日志只打一次，避免每秒轮询刷屏。
+var xpropUnavailableLogged atomic.Bool
+
+// runXprop 执行 xprop；命令无法启动（通常是没装 x11-utils）时记一次日志。
+// deb 已声明 x11-utils 依赖，但 AppImage 无法声明，只能运行期提示。
+func runXprop(args ...string) ([]byte, error) {
+	out, err := exec.Command("xprop", args...).Output()
+	if err != nil {
+		var execErr *exec.Error
+		if errors.As(err, &execErr) && xpropUnavailableLogged.CompareAndSwap(false, true) {
+			crashLog("fs-probe", "未找到 xprop（需安装 x11-utils）：全屏自动避让不可用")
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
 // x11ActiveFullscreen 读取 EWMH 前台窗口是否处于全屏（Linux/X11）。
 func x11ActiveFullscreen() bool {
-	out, err := exec.Command("xprop", "-root", "_NET_ACTIVE_WINDOW").Output()
+	out, err := runXprop("-root", "_NET_ACTIVE_WINDOW")
 	if err != nil {
 		return false
 	}
@@ -28,7 +47,7 @@ func x11ActiveFullscreen() bool {
 	if id == "" || id == "0x0" {
 		return false
 	}
-	st, err := exec.Command("xprop", "-id", id, "_NET_WM_STATE").Output()
+	st, err := runXprop("-id", id, "_NET_WM_STATE")
 	if err != nil {
 		return false
 	}

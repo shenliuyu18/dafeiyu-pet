@@ -127,3 +127,12 @@ func (a *App) darwinPointerLoop() {
 		}
 	}
 }
+
+// 供 platform_other.go 中通用逻辑引用的 Linux 侧符号（darwin 构建给空实现）。
+func probeLinuxFullscreen() fullscreenProbe   { return fullscreenProbe{} }
+func (a *App) linuxSuppressFullscreenLocked() {}
+
+// applyInteractive / applyFocusable 在 macOS 上暂无对应实现（窗口焦点行为由
+// ignoresMouseEvents 轮询控制，设置面板输入依赖 Wails 默认窗口行为）。
+func (a *App) applyInteractive()      {}
+func (a *App) applyFocusable(on bool) {}

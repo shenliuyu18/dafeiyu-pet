@@ -17,7 +17,10 @@ import (
 	"syscall"
 )
 
-func (a *App) spawnInteractiveUpdate(installer string) bool { return openUpdateFile(installer) }
+func (a *App) spawnInteractiveUpdate(installer string) bool {
+	spawnUpdateRelaunchWatcher()
+	return openUpdateFile(installer)
+}
 
 func (a *App) spawnSilentUpdate(installer string) bool {
 	if goruntime.GOOS == "linux" && strings.HasSuffix(strings.ToLower(installer), ".appimage") {
@@ -25,6 +28,7 @@ func (a *App) spawnSilentUpdate(installer string) bool {
 			return replaceAppImage(installer, target)
 		}
 	}
+	spawnUpdateRelaunchWatcher()
 	return openUpdateFile(installer)
 }
 
@@ -45,7 +49,7 @@ func replaceAppImage(newPath, target string) bool {
 		return false
 	}
 	// 等旧进程退出后再拉起新版本（Installer 调用方随后会 broadcast quit）。
-	relaunch := exec.Command("sh", "-c", `sleep 3; exec "$1" --no-confirm`, "sh", target)
+	relaunch := exec.Command("sh", "-c", `sleep 3; exec "$1" --restore-session`, "sh", target)
 	relaunch.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := relaunch.Start(); err != nil {
 		crashLog("update", fmt.Sprintf("重新拉起失败: %v", err))

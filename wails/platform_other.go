@@ -155,27 +155,6 @@ func acquireInstanceSlot(preferred int) bool {
 	return false
 }
 
-func shouldReportSlotLimit(preferred int) bool { return false }
-
-func infoBox(text string) { crashLog("info", text) }
-
-// 无原生确认框时默认放行，避免手动多开被无提示地挡住。
-func confirmBox(text string) bool { return true }
-
-func addRestoreSlot() {}
-
-func removeRestoreSlot() {}
-
-func snapshotRestoreForRestart() {}
-
-func clearRestartSnapshot() {}
-
-func runRestoreSession() {}
-
-func runResumeRestartHelper() {}
-
-func instanceLaunchArgs(extra ...string) []string { return append([]string{}, extra...) }
-
 func (a *App) instanceLoop() {
 	// 只有启动最早的实例负责托盘；它退出后由下一个（启动时间次早的）实例接管。
 	for {
@@ -204,14 +183,26 @@ func (a *App) windowVisible() bool {
 }
 
 func (a *App) showPetWindow(forced bool) {
-	// macOS：启动/显示时前台已是全屏应用 → 先不露头，置 fsHidden 等退出全屏后再显示。
+	// macOS / Linux：启动/显示时前台已是全屏应用 → 先不露头，置 fsHidden 等退出全屏后再显示。
 	// 这样和 Windows 语义一致（见 win32.go showPetWindowLocked 的 suppress 分支）。
-	if goruntime.GOOS == "darwin" && a.fullscreenEnabled() && probeDarwinFullscreen().active {
-		a.mu.Lock()
-		a.hidden = false
-		a.darwinSuppressFullscreenLocked()
-		a.mu.Unlock()
-		return
+	if a.fullscreenEnabled() {
+		active := false
+		if goruntime.GOOS == "darwin" {
+			active = probeDarwinFullscreen().active
+		} else if goruntime.GOOS == "linux" {
+			active = probeLinuxFullscreen().active
+		}
+		if active {
+			a.mu.Lock()
+			a.hidden = false
+			if goruntime.GOOS == "darwin" {
+				a.darwinSuppressFullscreenLocked()
+			} else {
+				a.linuxSuppressFullscreenLocked()
+			}
+			a.mu.Unlock()
+			return
+		}
 	}
 	a.mu.Lock()
 	a.hidden = false
@@ -232,10 +223,6 @@ func (a *App) showPetWindow(forced bool) {
 }
 
 func (a *App) showInactive() { a.showPetWindow(true) }
-
-func (a *App) applyInteractive() {}
-
-func (a *App) applyFocusable(on bool) {}
 
 // SetupWindow 与 Windows 的 2.5s 兜底对齐：前端未及时报到首帧时也要把窗口显示出来。
 // 另外非 Windows 没有 Windows 那样的"铺满工作区的整屏画布"初始化逻辑，窗口默认是
@@ -286,8 +273,48 @@ func (a *App) fillWorkArea() {
 	a.mu.Unlock()
 }
 
-func (a *App) cursorLoop() {}
+// cursorLoop 与 Windows 对齐：每隔 2 秒核对一次主屏尺寸，分辨率/显示器变更后重铺工作区。
+func (a *App) cursorLoop() {
+	for {
+		time.Sleep(2 * time.Second)
+		a.mu.Lock()
+		quitting := a.quitting
+		wa := a.workArea
+		ctx := a.ctx
+		a.mu.Unlock()
+		if quitting {
+			return
+		}
+		if ctx == nil {
+			continue
+		}
+		screens, err := runtime.ScreenGetAll(ctx)
+		if err != nil || len(screens) == 0 {
+			continue
+		}
+		target := screens[0]
+		for i := range screens {
+			if screens[i].IsPrimary {
+				target = screens[i]
+				break
+			}
+		}
+		w, h := target.Size.Width, target.Size.Height
+		if w <= 0 || h <= 0 {
+			w, h = target.Width, target.Height
+		}
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		if int32(w) != wa.Right-wa.Left || int32(h) != wa.Bottom-wa.Top {
+			a.fillWorkArea()
+			a.updateWindowRegion(true)
+		}
+	}
+}
 
+// maybeTrimWebviewMemory 非 Windows 无对应实现：WebKit 的渲染/解码在独立子进程里，
+// 系统没有公开接口从外部回收其工作集；Go 堆会由 releaseMemory 的 FreeOSMemory 回收。
 func (a *App) maybeTrimWebviewMemory() {}
 
 func trimWebviewWorkingSets() (int64, int64) { return 0, 0 }
@@ -401,105 +428,6 @@ func (a *App) selfHealWindow() bool { return false }
 
 func (a *App) ReportVisualStall(kind, detail string) { crashLog("visual-"+kind, detail) }
 
-// ---------------- 电源 ----------------
-
-func normalizePowerSave(v string) string {
-	switch v {
-	case "on", "off":
-		return v
-	default:
-		return "auto"
-	}
-}
-
-func powerSavingActive(mode string, onAC, known bool) bool {
-	switch normalizePowerSave(mode) {
-	case "on":
-		return true
-	case "off":
-		return false
-	default:
-		return known && !onAC
-	}
-}
-
-func (a *App) PowerStatus() map[string]interface{} {
-	a.mu.Lock()
-	mode := "auto"
-	onAC, known := true, false
-	if a.state != nil {
-		mode = normalizePowerSave(strv(a.state["powerSave"], "auto"))
-	}
-	onAC, known = a.powerOnAC, a.powerKnown
-	a.mu.Unlock()
-	return map[string]interface{}{
-		"mode":   mode,
-		"onAC":   onAC,
-		"known":  known,
-		"saving": powerSavingActive(mode, onAC, known),
-	}
-}
-
-// currentPowerStatus 读取电源状态：Linux 读 /sys/class/power_supply；macOS 暂无稳定接口。
-func currentPowerStatus() (bool, bool) {
-	if goruntime.GOOS == "darwin" {
-		return true, false
-	}
-	base := "/sys/class/power_supply"
-	entries, err := os.ReadDir(base)
-	if err != nil {
-		return true, false
-	}
-	hasBattery, acOnline := false, false
-	for _, e := range entries {
-		p := filepath.Join(base, e.Name())
-		tb, _ := os.ReadFile(filepath.Join(p, "type"))
-		switch strings.TrimSpace(string(tb)) {
-		case "Mains", "AC", "ACAD":
-			ob, _ := os.ReadFile(filepath.Join(p, "online"))
-			if strings.TrimSpace(string(ob)) == "1" {
-				acOnline = true
-			}
-		case "Battery":
-			hasBattery = true
-		}
-	}
-	if !hasBattery && !acOnline {
-		return true, false
-	}
-	return acOnline, true
-}
-
-func (a *App) startPowerStatusLoop() {
-	go func() {
-		for {
-			onAC, known := currentPowerStatus()
-			a.mu.Lock()
-			changed := a.powerOnAC != onAC || a.powerKnown != known
-			a.powerOnAC, a.powerKnown = onAC, known
-			mode := "auto"
-			if a.state != nil {
-				mode = normalizePowerSave(strv(a.state["powerSave"], "auto"))
-			}
-			a.mu.Unlock()
-			if changed && a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "power-mode", map[string]interface{}{"onAC": onAC, "known": known, "mode": mode})
-			}
-			time.Sleep(30 * time.Second)
-		}
-	}()
-}
-
-func startPowerMonitor(a *App) {}
-
-func (a *App) scheduleResumeCheck() {}
-
-func (a *App) resumeHealthCheck() {}
-
-func (a *App) restartAfterResume(reason string) {}
-
-func (a *App) PowerAck(seq int) {}
-
 // ---------------- 开机自启（Linux autostart.desktop / macOS LaunchAgent） ----------------
 
 func autostartSuffix() string {
@@ -534,25 +462,26 @@ func (a *App) setAutostartTask(on bool) error {
 		}
 		return nil
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
+	exe := selfLaunchPath()
+	if exe == "" {
+		return fmt.Errorf("cannot resolve executable path")
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
 	var content string
 	if goruntime.GOOS == "darwin" {
+		esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(exe)
 		content = fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.shenliuyu.dafeiyu%s</string>
-  <key>ProgramArguments</key><array><string>%s</string></array>
+  <key>ProgramArguments</key><array><string>%s</string><string>--restore-session</string></array>
   <key>RunAtLoad</key><true/>
 </dict></plist>
-`, autostartSuffix(), exe)
+`, autostartSuffix(), esc)
 	} else {
-		content = fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=\"%s\"\nX-GNOME-Autostart-enabled=true\nTerminal=false\n", appName(), exe)
+		content = fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=\"%s\" --restore-session\nX-GNOME-Autostart-enabled=true\nTerminal=false\n", appName(), exe)
 	}
 	return os.WriteFile(p, []byte(content), 0o644)
 }
@@ -565,7 +494,7 @@ func (a *App) autostartTaskExists() bool {
 func (a *App) cleanLegacyRunEntries() {}
 
 func (a *App) AutostartStatus() map[string]interface{} {
-	return map[string]interface{}{"enabled": a.autostartTaskExists(), "task": true, "supported": true}
+	return map[string]interface{}{"enabled": a.getBool("autoStart", false), "task": a.autostartTaskExists(), "name": appName(), "supported": true}
 }
 
 func (a *App) applyLoginItem() {

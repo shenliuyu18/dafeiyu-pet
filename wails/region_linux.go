@@ -119,6 +119,31 @@ static void apply_input_shape_frame(Display *d, Window w, int nrects, int *coord
   if (children) XFree(children);
   if (parent && parent != root) apply_input_shape(d, parent, nrects, coords);
 }
+
+// 与 Windows 的 WS_EX_NOACTIVATE 对齐：非交互/未开设置时不让 WM 在点击窗口时把键盘焦点给它。
+// 设置面板打开（focusable=1）时恢复输入焦点，让输入框可正常打字。
+static void apply_input_hint(Display *d, Window w, int focusable) {
+  if (!d || !w) return;
+  XWMHints *hints = XGetWMHints(d, w);
+  if (!hints) hints = XAllocWMHints();
+  if (!hints) return;
+  hints->flags |= InputHint;
+  hints->input = focusable ? True : False;
+  XSetWMHints(d, w, hints);
+  XFree(hints);
+  if (focusable) {
+    XEvent e;
+    memset(&e, 0, sizeof(e));
+    e.xclient.type = ClientMessage;
+    e.xclient.window = w;
+    e.xclient.message_type = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
+    e.xclient.format = 32;
+    e.xclient.data.l[0] = 1;
+    e.xclient.data.l[1] = CurrentTime;
+    XSendEvent(d, DefaultRootWindow(d), False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+  }
+  XFlush(d);
+}
 */
 import "C"
 
@@ -238,3 +263,28 @@ func x11ShapeWorker() {
 
 // platformWindowInfo 在 Linux 上没有对应实现（Windows/macOS 才有原生窗口句柄体系）。
 func platformWindowInfo() string { return "" }
+
+// applyInteractive 在 Linux 上没有额外的整窗交互开关（穿透由 ShapeInput 区域控制）。
+func (a *App) applyInteractive() {}
+
+// applyFocusable 通过 WM_HINTS.input 控制点击时是否让窗口管理器把键盘焦点给桌宠，
+// 与 Windows 的 WS_EX_NOACTIVATE / 设置面板聚焦语义对齐。
+func (a *App) applyFocusable(on bool) {
+	f := 0
+	if on {
+		f = 1
+	}
+	go func() {
+		dpy := C.XOpenDisplay(nil)
+		if dpy == nil {
+			return
+		}
+		defer C.XCloseDisplay(dpy)
+		title := C.CString("大肥鱼")
+		defer C.free(unsafe.Pointer(title))
+		win := C.find_target(dpy, C.ulong(os.Getpid()), title)
+		if win != 0 {
+			C.apply_input_hint(dpy, win, C.int(f))
+		}
+	}()
+}

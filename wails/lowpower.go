@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	linuxpkg "github.com/wailsapp/wails/v2/pkg/options/linux"
 )
 
 // lowPowerActive 记录本进程是否以低功耗模式启动（由 main 在 wails.Run 前写入）。
@@ -33,6 +35,15 @@ func powerOptsAtStartup() bool {
 		}
 	}
 	return false
+}
+
+// linuxWebviewGpuPolicy 让 Linux 的低功耗模式与 Windows 的 WebviewGpuIsDisabled 对齐：
+// 开启时强制 WebKitGTK 关闭硬件加速（软件渲染）。
+func linuxWebviewGpuPolicy() linuxpkg.WebviewGpuPolicy {
+	if lowPowerActive {
+		return linuxpkg.WebviewGpuPolicyNever
+	}
+	return linuxpkg.WebviewGpuPolicyOnDemand
 }
 
 // LowPowerMode 前端查询当前低功耗模式状态。

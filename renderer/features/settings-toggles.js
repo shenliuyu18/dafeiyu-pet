@@ -22,9 +22,13 @@ function refreshAutostartHint() {
     .then(() => api.autostartStatus())
     .then((s) => {
       if (!s || !setAutoStartHint) return;
-      if (!s.enabled) setAutoStartHint.textContent = '已关闭：登录 Windows 时不会自动启动。';
-      else if (s.task) setAutoStartHint.textContent = '已开启：登录时由计划任务启动，无延迟。';
-      else setAutoStartHint.textContent = '已开启，但系统里没有找到计划任务；请再点一次「开启」重建。';
+      const i = window.PetLib && window.PetLib.i18n;
+      const T = (z, v) => (i && i.T ? i.T(z, v) : z);
+      const plat = window.__petPlatform;
+      const os = plat === 'darwin' ? 'macOS' : plat === 'linux' ? 'Linux' : 'Windows';
+      if (!s.enabled) setAutoStartHint.textContent = T('已关闭：登录{os}时不会自动启动。', { os });
+      else if (s.task) setAutoStartHint.textContent = T('已开启：登录时由系统自启动项拉起，无延迟。');
+      else setAutoStartHint.textContent = T('已开启，但系统里没有找到自启动项；请再点一次「开启」重建。');
     })
     .catch(() => {});
 }

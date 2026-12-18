@@ -180,10 +180,15 @@ func main() {
 		runResumeRestartHelper()
 		return
 	}
+	if hasArg("--update-relaunch-helper") {
+		runUpdateRelaunchHelper()
+		return
+	}
 	if hasArg("--restore-session") || hasArg("--autostart") {
 		runRestoreSession()
 		return
 	}
+	preflightSessionCheck()
 	preferred := 0
 	if v := argValue("--slot"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -279,6 +284,7 @@ func main() {
 		Linux: &linux.Options{
 			WindowIsTranslucent: true,
 			ProgramName:         "dafeiyu-pet",
+			WebviewGpuPolicy:    linuxWebviewGpuPolicy(),
 		},
 	})
 	if err != nil {

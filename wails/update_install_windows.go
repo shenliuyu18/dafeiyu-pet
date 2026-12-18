@@ -55,3 +55,6 @@ func (a *App) spawnSilentUpdate(installer string) bool {
 	cmd.SysProcAttr = hiddenProcAttr()
 	return cmd.Start() == nil
 }
+
+// runUpdateRelaunchHelper 仅在非 Windows 的 dmg/deb 安装后使用，Windows 由 cmd 脚本等待安装器后重启。
+func runUpdateRelaunchHelper() {}

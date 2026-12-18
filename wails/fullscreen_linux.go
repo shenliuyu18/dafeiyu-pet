@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // x11ActiveFullscreen 读取 EWMH 前台窗口是否处于全屏（Linux/X11）。
@@ -33,12 +35,22 @@ func x11ActiveFullscreen() bool {
 	return strings.Contains(string(st), "_NET_WM_STATE_FULLSCREEN")
 }
 
+// hideWindowForFullscreen 只隐藏窗口，不置手动隐藏标记 a.hidden（与 darwin 的
+// darwinSetPetVisible(false) 语义对齐），退出全屏时才能区分「手动隐藏」与「全屏避让」。
+func (a *App) hideWindowForFullscreen() {
+	if a.ctx != nil {
+		runtime.WindowHide(a.ctx)
+	}
+}
+
 func (a *App) restoreFromFullscreen() {
 	a.mu.Lock()
 	was := a.fsHidden
+	manual := a.hidden
 	a.fsHidden = false
 	a.mu.Unlock()
-	if was {
+	// 手动隐藏状态下只清 fsHidden 标记、不 show 窗口（与 fullscreen_darwin.go 对齐）
+	if was && !manual {
 		a.showPetWindow(true)
 	}
 }
@@ -56,25 +68,43 @@ func (a *App) fullscreenLoop() {
 		if a.state != nil {
 			enabled = boolv(a.state["fullscreenHide"], true)
 		}
-		hidden := a.fsHidden
-		busy := a.panelOpen || a.dragging
 		a.mu.Unlock()
-		if !enabled {
-			if hidden {
-				a.restoreFromFullscreen()
-			}
-			continue
+		active := false
+		if enabled {
+			active = x11ActiveFullscreen()
 		}
-		if x11ActiveFullscreen() {
-			if !hidden && !busy {
-				a.mu.Lock()
-				a.fsHidden = true
-				a.mu.Unlock()
-				a.hideWindow()
-			}
-		} else if hidden {
+		a.linuxFullscreenTick(enabled, active)
+	}
+}
+
+// linuxFullscreenTick 把一次探测结果落到窗口状态上；从 fullscreenLoop 拆出来便于单测。
+func (a *App) linuxFullscreenTick(enabled, active bool) {
+	a.mu.Lock()
+	if a.quitting {
+		a.mu.Unlock()
+		return
+	}
+	fsHidden := a.fsHidden
+	manualHidden := a.hidden
+	busy := a.panelOpen || a.dragging
+	a.mu.Unlock()
+
+	if !enabled {
+		if fsHidden {
 			a.restoreFromFullscreen()
 		}
+		return
+	}
+	if active {
+		// 手动隐藏期间不置 fsHidden=true，避免状态不一致、退出全屏后被复活
+		if !fsHidden && !manualHidden && !busy {
+			a.mu.Lock()
+			a.fsHidden = true
+			a.mu.Unlock()
+			a.hideWindowForFullscreen()
+		}
+	} else if fsHidden {
+		a.restoreFromFullscreen()
 	}
 }
 

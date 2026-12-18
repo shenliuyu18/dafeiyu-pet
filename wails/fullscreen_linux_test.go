@@ -1,0 +1,84 @@
+//go:build linux && !windows
+
+package main
+
+import "testing"
+
+func TestLinuxFullscreenTickManualHiddenNotResurrected(t *testing.T) {
+	a := &App{}
+	a.hidden = true // 用户手动隐藏
+
+	a.linuxFullscreenTick(true, true)
+	if a.fsHidden {
+		t.Fatal("manual hidden must not set fsHidden")
+	}
+	if !a.hidden {
+		t.Fatal("manual hidden flag must stay")
+	}
+
+	a.linuxFullscreenTick(true, false)
+	if !a.hidden || a.shown {
+		t.Fatal("manual hidden must stay hidden after fullscreen ends")
+	}
+}
+
+func TestLinuxFullscreenTickHidesAndRestores(t *testing.T) {
+	a := &App{state: map[string]interface{}{"fullscreenHide": true}}
+
+	a.linuxFullscreenTick(true, true)
+	if !a.fsHidden {
+		t.Fatal("fullscreen should mark fsHidden")
+	}
+	if a.hidden {
+		t.Fatal("fullscreen hide must not set manual hidden flag")
+	}
+	if a.shown {
+		t.Fatal("window must stay hidden while fullscreen")
+	}
+
+	a.linuxFullscreenTick(true, false)
+	if a.fsHidden {
+		t.Fatal("leaving fullscreen should clear fsHidden")
+	}
+	if !a.shown || a.hidden {
+		t.Fatal("leaving fullscreen should show window when not manually hidden")
+	}
+}
+
+func TestLinuxFullscreenTickDisabledClearsHidden(t *testing.T) {
+	a := &App{state: map[string]interface{}{"fullscreenHide": false}}
+	a.fsHidden = true
+
+	a.linuxFullscreenTick(false, false)
+	if a.fsHidden {
+		t.Fatal("disabling fullscreenHide must clear fsHidden")
+	}
+	if !a.shown {
+		t.Fatal("disabling fullscreenHide should restore window")
+	}
+}
+
+func TestLinuxFullscreenTickManualHideDuringFullscreenStaysHidden(t *testing.T) {
+	a := &App{state: map[string]interface{}{"fullscreenHide": true}}
+	a.linuxFullscreenTick(true, true)
+	if !a.fsHidden {
+		t.Fatal("fullscreen should mark fsHidden")
+	}
+	a.hidden = true // 全屏隐藏期间用户手动隐藏
+
+	a.linuxFullscreenTick(true, false)
+	if a.fsHidden {
+		t.Fatal("leaving fullscreen should clear fsHidden")
+	}
+	if a.shown {
+		t.Fatal("manually hidden pet must not be shown on fullscreen exit")
+	}
+}
+
+func TestLinuxFullscreenTickBusySkipsHide(t *testing.T) {
+	a := &App{panelOpen: true}
+	a.linuxFullscreenTick(true, true)
+	if a.fsHidden {
+		t.Fatal("busy (panel open) must not hide for fullscreen")
+	}
+}

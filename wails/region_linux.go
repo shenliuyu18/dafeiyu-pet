@@ -154,7 +154,7 @@ func (a *App) updateWindowRegion(force bool) {
 		return
 	}
 	a.mu.Lock()
-	hidden, panel, drag := a.hidden, a.panelOpen, a.dragging
+	hidden, fsHidden, panel, drag := a.hidden, a.fsHidden, a.panelOpen, a.dragging
 	init := a.petInit
 	hold := time.Now().Before(a.panelHold) || time.Now().Before(a.regionHold)
 	boxes := append([]RegionBox(nil), a.regionBoxes...)
@@ -162,7 +162,7 @@ func (a *App) updateWindowRegion(force bool) {
 	a.regionAt = time.Now()
 	a.regionMu.Unlock()
 
-	if hidden {
+	if hidden || fsHidden {
 		return
 	}
 	var rects []int32

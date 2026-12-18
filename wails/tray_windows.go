@@ -16,6 +16,7 @@ const (
 	wmApp          = 0x8000
 	wmTrayCallback = wmApp + 1
 	wmTrayMenu     = wmApp + 2
+	wmTrayRetry    = wmApp + 3
 	nifMessage     = 0x00000001
 	nifIcon        = 0x00000002
 	nifTip         = 0x00000004
@@ -40,24 +41,26 @@ const (
 )
 
 var (
-	shell32              = windows.NewLazySystemDLL("shell32.dll")
-	procShellNotifyIcon  = shell32.NewProc("Shell_NotifyIconW")
-	procLoadImageW       = user32.NewProc("LoadImageW")
-	procLoadIconW        = user32.NewProc("LoadIconW")
-	procRegisterClassEx  = user32.NewProc("RegisterClassExW")
-	procCreateWindowEx   = user32.NewProc("CreateWindowExW")
-	procDefWindowProc    = user32.NewProc("DefWindowProcW")
-	procGetMessage       = user32.NewProc("GetMessageW")
-	procTranslateMessage = user32.NewProc("TranslateMessage")
-	procDispatchMessage  = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage  = user32.NewProc("PostQuitMessage")
-	procCreatePopupMenu  = user32.NewProc("CreatePopupMenu")
-	procAppendMenu       = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu   = user32.NewProc("TrackPopupMenu")
-	procDestroyMenu      = user32.NewProc("DestroyMenu")
-	procGetModuleHandle  = kernel32.NewProc("GetModuleHandleW")
-	procSetForeground    = user32.NewProc("SetForegroundWindow")
-	procPostMessage      = user32.NewProc("PostMessageW")
+	shell32                    = windows.NewLazySystemDLL("shell32.dll")
+	procShellNotifyIcon        = shell32.NewProc("Shell_NotifyIconW")
+	procShellNotifyIconGetRect = shell32.NewProc("Shell_NotifyIconGetRect")
+	procRegisterWindowMessage  = user32.NewProc("RegisterWindowMessageW")
+	procLoadImageW             = user32.NewProc("LoadImageW")
+	procLoadIconW              = user32.NewProc("LoadIconW")
+	procRegisterClassEx        = user32.NewProc("RegisterClassExW")
+	procCreateWindowEx         = user32.NewProc("CreateWindowExW")
+	procDefWindowProc          = user32.NewProc("DefWindowProcW")
+	procGetMessage             = user32.NewProc("GetMessageW")
+	procTranslateMessage       = user32.NewProc("TranslateMessage")
+	procDispatchMessage        = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
+	procCreatePopupMenu        = user32.NewProc("CreatePopupMenu")
+	procAppendMenu             = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu         = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu            = user32.NewProc("DestroyMenu")
+	procGetModuleHandle        = kernel32.NewProc("GetModuleHandleW")
+	procSetForeground          = user32.NewProc("SetForegroundWindow")
+	procPostMessage            = user32.NewProc("PostMessageW")
 
 	trayWndProcCallback uintptr
 	trayInst            *Tray
@@ -106,12 +109,39 @@ type notifyIconData struct {
 	hBalloonIcon     uintptr
 }
 
+type notifyIconIdentifier struct {
+	cbSize   uint32
+	hWnd     uintptr
+	uID      uint32
+	guidItem [16]byte
+}
+
 type Tray struct {
 	app  *App
 	mu   sync.Mutex
 	hwnd uintptr
 	nid  notifyIconData
 	icon uintptr
+
+	taskbarCreated uintptr
+	retryScheduled bool
+	retryDelay     time.Duration
+}
+
+const (
+	trayRetryMin = 400 * time.Millisecond
+	trayRetryMax = 5 * time.Second
+)
+
+func nextTrayRetryDelay(prev time.Duration) time.Duration {
+	if prev == 0 {
+		return trayRetryMin
+	}
+	next := prev * 2
+	if next > trayRetryMax {
+		return trayRetryMax
+	}
+	return next
 }
 
 const trayBroadcastDrainTimeout = 3500 * time.Millisecond
@@ -218,6 +248,27 @@ func (t *Tray) wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		t.showMenu()
 		return 0
 	}
+	if msg == wmTrayRetry {
+		t.mu.Lock()
+		t.retryScheduled = false
+		t.mu.Unlock()
+		t.addIcon()
+		return 0
+	}
+	if t.taskbarCreated != 0 && msg == t.taskbarCreated {
+		// Explorer 重启 / 登录较晚时任务栏会重建，旧注册随之失效，必须重新添加。
+		t.mu.Lock()
+		t.retryScheduled = false
+		t.retryDelay = 0
+		t.mu.Unlock()
+		t.app.mu.Lock()
+		t.app.trayReady = false
+		t.app.mu.Unlock()
+		if !t.addIcon() {
+			crashLog("tray", "re-add failed after TaskbarCreated")
+		}
+		return 0
+	}
 	if msg == wmTrayCallback {
 		mouse := uint32(lp) & 0xffff
 		switch mouse {
@@ -299,7 +350,8 @@ func (t *Tray) run() {
 	if hwnd == 0 {
 		return
 	}
-	t.hwnd = hwnd
+	tcName, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+	t.taskbarCreated, _, _ = procRegisterWindowMessage.Call(uintptr(unsafe.Pointer(tcName)))
 	trayInst = t
 
 	var icon uintptr
@@ -310,6 +362,8 @@ func (t *Tray) run() {
 	if icon == 0 {
 		icon, _, _ = procLoadIconW.Call(0, idiApplication)
 	}
+	t.mu.Lock()
+	t.hwnd = hwnd
 	t.icon = icon
 	t.nid = notifyIconData{
 		hWnd:             hwnd,
@@ -320,10 +374,10 @@ func (t *Tray) run() {
 	}
 	t.nid.cbSize = uint32(unsafe.Sizeof(t.nid))
 	utf16Copy(t.nid.szTip[:], t.app.t("大肥鱼桌宠", "Big Fat Fish Desktop Pet", "大肥魚デスクトップペット"))
-	if r, _, _ := procShellNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&t.nid))); r != 0 {
-		t.app.mu.Lock()
-		t.app.trayReady = true
-		t.app.mu.Unlock()
+	t.mu.Unlock()
+	// 登录自启时本进程可能早于 explorer.exe 启动，首次 NIM_ADD 会失败，addIcon 会自动退避重试。
+	if !t.addIcon() {
+		crashLog("tray", "initial icon add failed; will retry")
 	}
 
 	var msg msgStruct
@@ -350,11 +404,57 @@ func (a *App) stopTray() {
 	if t.hwnd != 0 {
 		procShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&t.nid)))
 		procPostMessage.Call(t.hwnd, wmDestroy, 0, 0)
+		t.hwnd = 0
 	}
+	t.retryScheduled = false
 	t.mu.Unlock()
 	if trayInst == t {
 		trayInst = nil
 	}
+}
+
+// iconExistsLocked 查询当前 hWnd/uID 的图标是否还在任务栏上（调用方需持有 t.mu）。
+func (t *Tray) iconExistsLocked() bool {
+	id := notifyIconIdentifier{cbSize: uint32(unsafe.Sizeof(notifyIconIdentifier{})), hWnd: t.nid.hWnd, uID: t.nid.uID}
+	var rc [4]int32
+	r, _, _ := procShellNotifyIconGetRect.Call(uintptr(unsafe.Pointer(&id)), uintptr(unsafe.Pointer(&rc)))
+	return r == 0
+}
+
+// addIcon 注册托盘图标；失败（任务栏尚未就绪）时按退避延时向托盘窗口投递 wmTrayRetry。
+func (t *Tray) addIcon() bool {
+	t.mu.Lock()
+	if t.hwnd == 0 || t.nid.cbSize == 0 {
+		t.mu.Unlock()
+		return false
+	}
+	r, _, _ := procShellNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&t.nid)))
+	if r == 0 && t.iconExistsLocked() {
+		// 图标其实已在任务栏上（NIM_ADD 对重复项返回失败），视为成功。
+		r = 1
+	}
+	if r != 0 {
+		t.retryScheduled = false
+		t.retryDelay = 0
+		t.mu.Unlock()
+		t.app.mu.Lock()
+		t.app.trayReady = true
+		t.app.mu.Unlock()
+		return true
+	}
+	hwnd := t.hwnd
+	if !t.retryScheduled {
+		t.retryScheduled = true
+		t.retryDelay = nextTrayRetryDelay(t.retryDelay)
+		delay := t.retryDelay
+		t.mu.Unlock()
+		time.AfterFunc(delay, func() {
+			procPostMessage.Call(hwnd, wmTrayRetry, 0, 0)
+		})
+		return false
+	}
+	t.mu.Unlock()
+	return false
 }
 
 func (a *App) trayRefresh() {
@@ -366,12 +466,18 @@ func (a *App) trayRefresh() {
 	}
 	tip := a.pomoTooltip()
 	t.mu.Lock()
-	if t.nid.cbSize != 0 {
-		utf16Copy(t.nid.szTip[:], tip)
-		t.nid.uFlags |= nifTip
-		procShellNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&t.nid)))
+	if t.nid.cbSize == 0 || t.hwnd == 0 {
+		t.mu.Unlock()
+		return
 	}
+	utf16Copy(t.nid.szTip[:], tip)
+	t.nid.uFlags |= nifTip
+	r, _, _ := procShellNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&t.nid)))
 	t.mu.Unlock()
+	if r == 0 {
+		// 图标已不在任务栏（启动过早或 Explorer 重启后丢失）→ 重新注册。
+		t.addIcon()
+	}
 }
 
 func (a *App) balloon(kind, title, content string) {

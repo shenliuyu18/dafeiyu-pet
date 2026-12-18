@@ -45,6 +45,29 @@ function alphaBounds(el, w, h) {
   return { x0: minX / mw, y0: minY / mh, x1: (maxX + 1) / mw, y1: (maxY + 1) / mh };
 }
 
+// WKWebView 的 getBoundingClientRect 对 CSS zoom 缩放层返回未缩放的坐标：
+// #scale 上 zoom=petScale 时，子元素的 rect 宽高与相对偏移仍是未缩放值，
+// 直接拿来算命中区/点击穿透会让可点区域相对可见角色偏出上百像素（macOS 点不中桌宠）。
+// 这里统一换算回屏幕坐标：以无 zoom 的 #pet 为原点，按 petScale 缩放；
+// Chromium 等已正确换算缩放的引擎直接返回原生 rect。
+const petElRef = document.getElementById('pet');
+const scaleElRef = document.getElementById('scale');
+function petRectOf(el) {
+  if (!el) return null;
+  const raw = el.getBoundingClientRect();
+  if (!petElRef || !scaleElRef || !petElRef.contains(el)) return raw;
+  const s = petScale || 1;
+  const sr = scaleElRef.getBoundingClientRect();
+  const ow = scaleElRef.offsetWidth || 1;
+  if (!(sr.width > 0) || Math.abs(sr.width / ow - s) < 0.02) return raw;
+  const pr = petElRef.getBoundingClientRect();
+  const left = pr.left + (raw.left - sr.left) * s;
+  const top = pr.top + (raw.top - sr.top) * s;
+  const width = raw.width * s;
+  const height = raw.height * s;
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
 function petRenderBox() {
   const kind = charNow().kind;
   const el = kind === 'pose' ? petImgEl : kind === 'sprite' ? petSpriteEl : vidEl;
@@ -55,7 +78,7 @@ function petRenderBox() {
   // 静止 250ms、移动中 120ms 采样一次。游动时动作帧差别大，采样太慢会拿到
   // 上一帧的窄包围盒，配合 Region 滞后正好把前缘裁掉（边缘闪烁）。
   const ttl = kind === 'video' && speed > REGION_BUSY_SPEED ? 90 : 160;
-  const rect = el.getBoundingClientRect();
+  const rect = petRectOf(el);
   const cached = maskCache.alpha && maskCache.src === src && maskCache.pose === kind;
   if (cached && (kind === 'video' ? now - maskCache.at < ttl : true)) {
     // 比例可复用，但坐标必须用当前矩形重算：拖拽时速度恒为 0，缓存会一直"新鲜"
@@ -132,7 +155,7 @@ function petHitBoxes(includeBubble = false) {
   const boxes = [];
   const add = (el, pad, hit, soft) => {
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    const r = petRectOf(el);
     if (!(r.width > 0) || !(r.height > 0)) return;
     const b = { x: r.left - pad, y: r.top - pad, w: r.width + pad * 2, h: r.height + pad * 2, hit: !!hit };
     if (soft) b.soft = true;
@@ -157,7 +180,7 @@ function petHitBoxes(includeBubble = false) {
   if (bubbleIncluded) {
     add(bubbleEl, BUBBLE_REGION_PAD, false, true);
     if (bubbleReserve > 0) {
-      const r = bubbleEl.getBoundingClientRect();
+      const r = petRectOf(bubbleEl);
       const down = bubbleEl.classList.contains('down');
       // 换更长的文字时气泡会在同一帧变宽；贴屏幕边时还会整体平移。
       // SetWindowRgn 比页面晚 2~3 帧，只按当前矩形预留会把新宽度裁成直边
@@ -190,7 +213,7 @@ function hitTest(x, y) {
     const m = menuEl.getBoundingClientRect();
     if (x >= m.left && x <= m.right && y >= m.top && y <= m.bottom) return true;
   }
-  const r = hitEl.getBoundingClientRect();
+  const r = petRectOf(hitEl);
   const pad = 6;
   return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 }

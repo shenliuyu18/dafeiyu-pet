@@ -45,7 +45,7 @@ document.addEventListener('keydown', (e) => {
   } else if (!e.repeat && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu' || e.code === 'ContextMenu')) {
     e.preventDefault();
     menuKeyAt = Date.now();
-    const rect = hitEl.getBoundingClientRect();
+    const rect = petRectOf(hitEl);
     void openMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
   }
 }, true);

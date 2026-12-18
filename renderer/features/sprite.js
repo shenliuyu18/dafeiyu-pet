@@ -54,7 +54,7 @@ function spriteDuration(name) {
 }
 
 function spriteLookIndexAt() {
-  const r = petSpriteEl.getBoundingClientRect();
+  const r = petRectOf(petSpriteEl);
   if (!(r.width > 0) || !(r.height > 0)) return null;
   const dx = S.mouse.x - (r.left + r.width / 2);
   const dy = S.mouse.y - (r.top + r.height / 2);

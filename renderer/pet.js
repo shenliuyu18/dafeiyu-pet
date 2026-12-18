@@ -332,7 +332,7 @@ if (typeof ResizeObserver === 'function') {
       lastBox = '';
       return;
     }
-    const r = bubbleEl.getBoundingClientRect();
+    const r = petRectOf(bubbleEl);
     const sig = `${Math.round(r.top)}:${Math.round(r.width)}:${Math.round(r.height)}`;
     if (sig === lastBox) return;
     lastBox = sig;

@@ -97,12 +97,15 @@ int dafeiyu_darwin_make_transparent(void) {
         [win setLevel:NSFloatingWindowLevel];
         [win setCollectionBehavior:(NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle)];
         // 去掉 Wails 因 WindowIsTranslucent 添加的毛玻璃；否则白底仍会盖住透明窗口。
+        // 非 ARC 下 [[content subviews] copy] 返回 +1 引用，必须手动 release。
         NSView *content = [win contentView];
-        for (NSView *sub in [[content subviews] copy]) {
+        NSArray *subs = [[content subviews] copy];
+        for (NSView *sub in subs) {
             if ([sub isKindOfClass:[NSVisualEffectView class]]) {
                 [sub removeFromSuperview];
             }
         }
+        [subs release];
         // 再兜底一次 WKWebView 的 drawsBackground=NO（Wails 的 WebviewIsTransparent 已设，
         // 防止某些路径下被重置回不透明背景）。
         for (NSView *sub in [content subviews]) {
@@ -209,80 +212,91 @@ int dafeiyu_darwin_window_set_visible(int visible) {
 // 只看 CGWindowList 的 bounds / layer / PID，不读窗口标题（读标题会触发屏幕录制权限）。
 // 判定思路：layer=0 的窗口（普通应用层）、可见、属于非本进程、且 bounds 覆盖它所在显示器的
 // 完整 frame，即认为有全屏应用。Dock / 菜单栏 / 桌面背景等系统进程排除。
+// 注意：本文件按 MRC（非 ARC）编译，不能把 @[...] 这类自动释放对象存进 static 缓存
+// 而不 retain，否则 autorelease pool 回收后就是野指针（全屏探测会随机 SIGSEGV）。
+// 这里直接用 C 字符串表比较，不走任何 Objective-C 对象生命周期。
 static BOOL dafeiyu_is_system_fullscreen_owner(NSString *owner) {
     if (owner.length == 0) return YES;
-    static NSArray<NSString *> *sys = nil;
-    if (!sys) {
-        sys = @[@"Window Server", @"Dock", @"Finder", @"Control Center", @"Notification Center",
-                @"Spotlight", @"SystemUIServer", @"TextInputMenuAgent", @"TextInputSwitcher",
-                @"Wallpaper", @"loginwindow", @"UniversalAccessAuthWarn",
-                @"CursorUIViewService"];
+    static const char *sys[] = {
+        "Window Server", "Dock", "Finder", "Control Center", "Notification Center",
+        "Spotlight", "SystemUIServer", "TextInputMenuAgent", "TextInputSwitcher",
+        "Wallpaper", "loginwindow", "UniversalAccessAuthWarn",
+        "CursorUIViewService"
+    };
+    const char *o = owner.UTF8String;
+    if (!o) return NO;
+    size_t n = sizeof(sys) / sizeof(sys[0]);
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(o, sys[i]) == 0) return YES;
     }
-    return [sys containsObject:owner];
+    return NO;
 }
 
 int dafeiyu_darwin_fullscreen_probe(char *out, int cap) {
     __block char *buf = out;
     __block int n = cap;
     dafeiyu_run_on_main(^{
-        pid_t selfPid = getpid();
-        // CGDisplayBounds 给出每块显示器的 frame（global display 坐标，左上角原点）。
-        CGDirectDisplayID disps[16];
-        uint32_t dispCount = 0;
-        CGGetActiveDisplayList(16, disps, &dispCount);
-        CGRect dispBounds[16];
-        for (uint32_t i = 0; i < dispCount && i < 16; i++) {
-            dispBounds[i] = CGDisplayBounds(disps[i]);
-        }
-
-        CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-        NSArray *windows = list ? (__bridge_transfer NSArray *)list : nil;
-
-        int active = 0;
-        NSString *signal = @"none";
-        NSString *cls = @"";
-        NSString *rectStr = @"";
-
-        for (NSDictionary *w in windows) {
-            NSNumber *layerNum = w[(id)kCGWindowLayer];
-            if (layerNum.intValue != 0) continue; // 只要普通应用层
-            NSNumber *pidNum = w[(id)kCGWindowOwnerPID];
-            if (pidNum.intValue == selfPid) continue;
-            NSNumber *onscreen = w[(id)kCGWindowIsOnscreen];
-            if (onscreen && !onscreen.boolValue) continue;
-            NSString *owner = w[(id)kCGWindowOwnerName] ?: @"";
-            if (dafeiyu_is_system_fullscreen_owner(owner)) continue;
-            NSDictionary *b = w[(id)kCGWindowBounds];
-            if (!b) continue;
-            CGRect r = CGRectMake([b[@"X"] doubleValue], [b[@"Y"] doubleValue],
-                                  [b[@"Width"] doubleValue], [b[@"Height"] doubleValue]);
-            // 窗口必须覆盖某块显示器的完整 frame（容差 ±2 点，处理菜单栏/圆角像素）
+        @autoreleasepool {
+            pid_t selfPid = getpid();
+            // CGDisplayBounds 给出每块显示器的 frame（global display 坐标，左上角原点）。
+            CGDirectDisplayID disps[16];
+            uint32_t dispCount = 0;
+            CGGetActiveDisplayList(16, disps, &dispCount);
+            CGRect dispBounds[16];
             for (uint32_t i = 0; i < dispCount && i < 16; i++) {
-                CGRect db = dispBounds[i];
-                if (r.size.width < db.size.width - 2 || r.size.height < db.size.height - 2) continue;
-                if (r.origin.x > db.origin.x + 2 || r.origin.y > db.origin.y + 2) continue;
-                active = 1;
-                signal = @"cgwindow-fullscreen";
-                cls = owner;
-                rectStr = [NSString stringWithFormat:@"%d,%d,%d,%d",
-                           (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height];
-                break;
+                dispBounds[i] = CGDisplayBounds(disps[i]);
             }
-            if (active) break;
-        }
 
-        NSDictionary *res = @{
-            @"active": @(active),
-            @"signal": signal,
-            @"class": cls,
-            @"rect": rectStr,
-        };
-        NSData *json = [NSJSONSerialization dataWithJSONObject:res options:0 error:nil];
-        if (json) {
-            NSUInteger len = json.length;
-            if (len >= (NSUInteger)n) len = (NSUInteger)n - 1;
-            memcpy(buf, json.bytes, len);
-            buf[len] = '\0';
+            CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+            NSArray *windows = list ? (__bridge NSArray *)list : nil;
+
+            int active = 0;
+            NSString *signal = @"none";
+            NSString *cls = @"";
+            NSString *rectStr = @"";
+
+            for (NSDictionary *w in windows) {
+                NSNumber *layerNum = w[(id)kCGWindowLayer];
+                if (layerNum.intValue != 0) continue; // 只要普通应用层
+                NSNumber *pidNum = w[(id)kCGWindowOwnerPID];
+                if (pidNum.intValue == selfPid) continue;
+                NSNumber *onscreen = w[(id)kCGWindowIsOnscreen];
+                if (onscreen && !onscreen.boolValue) continue;
+                NSString *owner = w[(id)kCGWindowOwnerName] ?: @"";
+                if (dafeiyu_is_system_fullscreen_owner(owner)) continue;
+                NSDictionary *b = w[(id)kCGWindowBounds];
+                if (!b) continue;
+                CGRect r = CGRectMake([b[@"X"] doubleValue], [b[@"Y"] doubleValue],
+                                      [b[@"Width"] doubleValue], [b[@"Height"] doubleValue]);
+                // 窗口必须覆盖某块显示器的完整 frame（容差 ±2 点，处理菜单栏/圆角像素）
+                for (uint32_t i = 0; i < dispCount && i < 16; i++) {
+                    CGRect db = dispBounds[i];
+                    if (r.size.width < db.size.width - 2 || r.size.height < db.size.height - 2) continue;
+                    if (r.origin.x > db.origin.x + 2 || r.origin.y > db.origin.y + 2) continue;
+                    active = 1;
+                    signal = @"cgwindow-fullscreen";
+                    cls = owner;
+                    rectStr = [NSString stringWithFormat:@"%d,%d,%d,%d",
+                               (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height];
+                    break;
+                }
+                if (active) break;
+            }
+            if (list) CFRelease(list);
+
+            NSDictionary *res = @{
+                @"active": @(active),
+                @"signal": signal,
+                @"class": cls,
+                @"rect": rectStr,
+            };
+            NSData *json = [NSJSONSerialization dataWithJSONObject:res options:0 error:nil];
+            if (json) {
+                NSUInteger len = json.length;
+                if (len >= (NSUInteger)n) len = (NSUInteger)n - 1;
+                memcpy(buf, json.bytes, len);
+                buf[len] = ' ';
+            }
         }
     });
     return (int)strlen(out);

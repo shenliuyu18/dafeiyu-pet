@@ -150,7 +150,7 @@ function positionBubble() {
   for (let k = 0; k < 2; k++) {
     bubbleEl.style.marginLeft = accX ? `${accX.toFixed(1)}px` : '';
     bubbleEl.style.setProperty('--bubble-shift', accY ? `${accY.toFixed(1)}px` : '');
-    const r = bubbleEl.getBoundingClientRect();
+    const r = petRectOf(bubbleEl);
     if (!r.width) break;
     const measured = bubbleEl.offsetWidth ? r.width / bubbleEl.offsetWidth : 1;
     if (k === 0 && measured > 0) bubblePosRatio = measured;

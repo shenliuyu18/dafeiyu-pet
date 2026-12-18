@@ -82,3 +82,26 @@ func TestLinuxFullscreenTickBusySkipsHide(t *testing.T) {
 		t.Fatal("busy (panel open) must not hide for fullscreen")
 	}
 }
+
+func TestLinuxFullscreenDiagnosticsReportsRealState(t *testing.T) {
+	a := &App{state: map[string]interface{}{"fullscreenHide": true}}
+	a.linuxFullscreenTick(true, true)
+
+	d := a.FullscreenDiagnostics()
+	if d["enabled"] != true || d["active"] != true || d["fsHidden"] != true {
+		t.Fatalf("diagnostics should reflect real state, got %+v", d)
+	}
+	if d["signal"] != "x11-ewmh" {
+		t.Fatalf("signal should name x11 probe, got %v", d["signal"])
+	}
+	if _, ok := d["entries"].([]map[string]interface{}); !ok {
+		t.Fatalf("entries should be an array, got %T", d["entries"])
+	}
+
+	a.state["fullscreenHide"] = false
+	a.linuxFullscreenTick(false, false)
+	d = a.FullscreenDiagnostics()
+	if d["enabled"] != false || d["fsHidden"] != false {
+		t.Fatalf("diagnostics should follow disabled state, got %+v", d)
+	}
+}

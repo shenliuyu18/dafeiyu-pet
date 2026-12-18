@@ -84,6 +84,11 @@ func (a *App) linuxFullscreenTick(enabled, active bool) {
 		a.mu.Unlock()
 		return
 	}
+	if enabled {
+		// 存一份最近一次探测结果，FullscreenDiagnostics 直接读
+		a.fsLast = active
+		a.fsHasLast = true
+	}
 	fsHidden := a.fsHidden
 	manualHidden := a.hidden
 	busy := a.panelOpen || a.dragging
@@ -108,13 +113,34 @@ func (a *App) linuxFullscreenTick(enabled, active bool) {
 	}
 }
 
+// FullscreenDiagnostics 返回 Linux 全屏避让的真实状态（与 darwin/windows 同结构）。
 func (a *App) FullscreenDiagnostics() map[string]interface{} {
+	enabled := a.fullscreenEnabled()
+	now := time.Now()
+	a.mu.Lock()
+	entries := make([]map[string]interface{}, len(a.fsLog))
+	copy(entries, a.fsLog)
+	hidden, fsHidden, panel, dragging := a.hidden, a.fsHidden, a.panelOpen, a.dragging
+	active := a.fsHasLast && a.fsLast
+	a.mu.Unlock()
 	return map[string]interface{}{
-		"enabled": false, "active": false, "signal": "unsupported",
-		"hidden": false, "fsHidden": false,
-		"hits": 0, "clears": 0, "confirmTicks": 0, "clearTicks": 0,
-		"restoreDelayMs": 0, "rehideDelayMs": 0,
-		"entries": []interface{}{},
+		"enabled":        enabled,
+		"active":         active,
+		"signal":         "x11-ewmh",
+		"class":          "",
+		"rect":           "",
+		"hidden":         hidden,
+		"fsHidden":       fsHidden,
+		"panelOpen":      panel,
+		"dragging":       dragging,
+		"hits":           0,
+		"clears":         0,
+		"confirmTicks":   1,
+		"clearTicks":     1,
+		"restoreDelayMs": 0,
+		"rehideDelayMs":  0,
+		"checkedAt":      now.Format("15:04:05"),
+		"entries":        entries,
 	}
 }
 

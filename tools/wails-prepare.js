@@ -1,7 +1,9 @@
 'use strict';
 
 // 组装 Wails 前端目录：复用 renderer/ 与 assets/，把 ../assets/ 改成 assets/
-// 用法：node tools/wails-prepare.js
+// 用法：node tools/wails-prepare.js [--lite] [--platform=win|mac|linux]
+// 默认按当前系统平台过滤素材：非 macOS 不带 HEVC-with-Alpha（anims-mac），
+// macOS 不带用不到的 VP9 WebM（anims/*.webm，保留 anims/index.js）。
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,11 +14,51 @@ const pkg = require(path.join(root, 'package.json'));
 const srcRenderer = path.join(root, 'renderer');
 // --lite 使用 tools/build-lite-assets.py 生成的压缩素材；完整版始终用原始素材
 const lite = process.argv.includes('--lite');
+const platformArg = process.argv.find((a) => a.startsWith('--platform='));
+const rawPlatform = platformArg ? platformArg.slice('--platform='.length) : process.platform;
+const platformAlias = { win32: 'win', windows: 'win', darwin: 'mac', mac: 'mac', macos: 'mac', linux: 'linux' };
+const target = platformAlias[rawPlatform] || rawPlatform;
+if (!['win', 'mac', 'linux'].includes(target)) {
+  console.error(`[wails-prepare] 不支持的平台: ${rawPlatform}（可用 --platform=win|mac|linux）`);
+  process.exit(1);
+}
 const srcAssets = path.join(root, lite ? 'assets-lite' : 'assets');
 const out = path.join(root, 'wails', 'frontend', 'dist');
 if (!fs.existsSync(srcAssets)) {
   console.error(`[wails-prepare] 缺少素材目录: ${srcAssets}${lite ? '（先运行 python tools/build-lite-assets.py）' : ''}`);
   process.exit(1);
+}
+
+if (target === 'mac') {
+  const macDir = path.join(srcAssets, 'anims-mac');
+  const manifestPath = path.join(macDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    console.error(`[wails-prepare] macOS 构建缺少 HEVC-with-Alpha 素材: ${manifestPath}（先运行 tools/pipeline/encode_hevc_alpha.sh）`);
+    process.exit(1);
+  }
+  let macNames;
+  try {
+    macNames = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch (e) {
+    console.error(`[wails-prepare] 无法解析 ${manifestPath}: ${e.message}`);
+    process.exit(1);
+  }
+  const macSet = new Set(Array.isArray(macNames) ? macNames : []);
+  const indexSrc = fs.readFileSync(path.join(srcAssets, 'anims', 'index.js'), 'utf8');
+  const m = indexSrc.match(/window\.PET_ANIMS\s*=\s*(\[[\s\S]*?\]);/);
+  const petAnims = m ? JSON.parse(m[1]) : [];
+  const missing = petAnims.filter((n) => !macSet.has(n) || !fs.existsSync(path.join(macDir, n + '.mov')));
+  if (missing.length) {
+    console.error(`[wails-prepare] macOS 透明素材不完整，缺少 ${missing.length} 个动作: ${missing.slice(0, 8).join('、')}${missing.length > 8 ? '…' : ''}`);
+    process.exit(1);
+  }
+}
+
+// 按平台排除用不到的动画素材，避免安装包同时塞进 WebM 与 HEVC 两套。
+function skipForPlatform(rel, isDir) {
+  if (target !== 'mac' && (rel === 'anims-mac' || rel.startsWith('anims-mac/'))) return true;
+  if (target === 'mac' && !isDir && rel.startsWith('anims/') && /\.webm$/i.test(rel)) return true;
+  return false;
 }
 
 fs.rmSync(out, { recursive: true, force: true });
@@ -53,10 +95,38 @@ function writeAll(fd, buf, position) {
 
 function buildAssetsZip() {
   const files = [];
+  const skipped = { n: 0, bytes: 0 };
+  const measure = (dir) => {
+    let n = 0;
+    let bytes = 0;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        const sub = measure(p);
+        n += sub.n;
+        bytes += sub.bytes;
+      } else if (e.isFile()) {
+        n++;
+        bytes += fs.statSync(p).size;
+      }
+    }
+    return { n, bytes };
+  };
   const walk = (dir, rel) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const full = path.join(dir, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (skipForPlatform(r, e.isDirectory())) {
+        if (e.isDirectory()) {
+          const sub = measure(full);
+          skipped.n += sub.n;
+          skipped.bytes += sub.bytes;
+        } else {
+          skipped.n++;
+          skipped.bytes += fs.statSync(full).size;
+        }
+        continue;
+      }
       if (e.isDirectory()) walk(full, r);
       else if (e.isFile()) files.push({ full, name: `assets/${r}` });
     }
@@ -146,7 +216,10 @@ function buildAssetsZip() {
   } finally {
     fs.closeSync(fd);
   }
-  console.log(`[wails-prepare] assets.zip (${lite ? 'lite 压缩素材' : '完整原素材'}): ${files.length} files, ${(totalBytes / 1048576).toFixed(1)}MB (store)`);
+  console.log(`[wails-prepare] assets.zip (${lite ? 'lite 压缩素材' : '完整原素材'}, ${target}): ${files.length} files, ${(totalBytes / 1048576).toFixed(1)}MB (store)`);
+  if (skipped.n > 0) {
+    console.log(`[wails-prepare] 已按平台 ${target} 排除 ${skipped.n} 项无关动画素材（${(skipped.bytes / 1048576).toFixed(1)}MB）`);
+  }
 }
 buildAssetsZip();
 

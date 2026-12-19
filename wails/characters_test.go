@@ -197,6 +197,41 @@ func TestValidateManifestAcceptsMovForMacPack(t *testing.T) {
 	}
 }
 
+func TestExtractMacMovPack(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("APPDATA", tmp)
+	a := &App{}
+	manifest := `{
+		"schemaVersion": 1, "id": "my_mac_pack", "name": "Mac娘", "cover": "cover.webp",
+		"slots": {"idle": ["待机"]},
+		"actions": [{"id": "待机", "category": "日常", "file": "animations/idle.mov"}]
+	}`
+	files := map[string]string{
+		"manifest.json":       manifest,
+		"cover.webp":          "cover",
+		"animations/idle.mov": "hevc-mov-bytes",
+	}
+	zipPath := filepath.Join(tmp, "mac.zip")
+	writeZip(t, zipPath, files)
+	id, prefix, m, err := inspectPackZip(zipPath)
+	if err != nil || id != "my_mac_pack" {
+		t.Fatalf("inspect: id=%s err=%v", id, err)
+	}
+	if err := validateManifest(m); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if err := a.extractPack(id, zipPath, prefix); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(a.charactersDir(), id, "animations", "idle.mov")); err != nil {
+		t.Fatalf("installed .mov missing: %v", err)
+	}
+	list := a.ListInstalledCharacters()
+	if len(list) != 1 || len(list[0].Actions) != 1 || list[0].Actions[0].File != "animations/idle.mov" {
+		t.Fatalf("installed mac pack not listed: %+v", list)
+	}
+}
+
 func dialogueManifest() *CharacterManifest {
 	return &CharacterManifest{
 		SchemaVersion: 1, ID: "my_pet-1", Name: "测试娘", Cover: "cover.webp",

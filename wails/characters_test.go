@@ -18,16 +18,26 @@ func TestPackForVariant(t *testing.T) {
 	p := CatalogPack{
 		ID: "gemini", URL: "full.zip", ZipBytes: 100,
 		LiteURL: "lite.zip", LiteZipBytes: 40,
+		MacURL: "mac.zip", MacZipBytes: 60,
 	}
-	if got := packForVariant(p, false); got.URL != "full.zip" || got.ZipBytes != 100 {
+	if got := packForVariant(p, false, "windows"); got.URL != "full.zip" || got.ZipBytes != 100 {
 		t.Fatalf("full variant changed: %+v", got)
 	}
-	if got := packForVariant(p, true); got.URL != "lite.zip" || got.ZipBytes != 40 {
+	if got := packForVariant(p, true, "windows"); got.URL != "lite.zip" || got.ZipBytes != 40 {
 		t.Fatalf("lite variant not selected: %+v", got)
 	}
+	if got := packForVariant(p, false, "darwin"); got.URL != "mac.zip" || got.ZipBytes != 60 {
+		t.Fatalf("macOS should select HEVC macUrl: %+v", got)
+	}
+	if got := packForVariant(p, true, "darwin"); got.URL != "mac.zip" || got.ZipBytes != 60 {
+		t.Fatalf("macOS lite should also use transparent HEVC macUrl: %+v", got)
+	}
 	legacy := CatalogPack{ID: "old", URL: "full.zip", ZipBytes: 100}
-	if got := packForVariant(legacy, true); got.URL != "full.zip" || got.ZipBytes != 100 {
+	if got := packForVariant(legacy, true, "windows"); got.URL != "full.zip" || got.ZipBytes != 100 {
 		t.Fatalf("legacy pack should fall back to full: %+v", got)
+	}
+	if got := packForVariant(legacy, false, "darwin"); got.URL != "full.zip" || got.ZipBytes != 100 {
+		t.Fatalf("pack without macUrl should fall back to regular url on macOS: %+v", got)
 	}
 }
 
@@ -47,25 +57,33 @@ func TestValidChar(t *testing.T) {
 func TestFetchCatalogSelectsLite(t *testing.T) {
 	const full = "https://github.com/shenliuyu18/dafeiyu-pet-assets/releases/download/v1/full.zip"
 	const lite = "https://github.com/shenliuyu18/dafeiyu-pet-assets/releases/download/v1/lite.zip"
-	body := fmt.Sprintf(`{"packs":[{"id":"gemini","url":%q,"zipBytes":100,"liteUrl":%q,"liteZipBytes":40}]}`, full, lite)
+	const mac = "https://github.com/shenliuyu18/dafeiyu-pet-assets/releases/download/v1/mac.zip"
+	body := fmt.Sprintf(`{"packs":[{"id":"gemini","url":%q,"zipBytes":100,"liteUrl":%q,"liteZipBytes":40,"macUrl":%q,"macZipBytes":60}]}`, full, lite, mac)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(body))
 	}))
 	defer srv.Close()
 
-	packs, err := fetchCharacterCatalog(srv.URL, true)
+	packs, err := fetchCharacterCatalog(srv.URL, true, "windows")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(packs) != 1 || packs[0].URL != lite || packs[0].ZipBytes != 40 {
 		t.Fatalf("lite catalog not applied: %+v", packs)
 	}
-	packs, err = fetchCharacterCatalog(srv.URL, false)
+	packs, err = fetchCharacterCatalog(srv.URL, false, "linux")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if packs[0].URL != full || packs[0].ZipBytes != 100 {
 		t.Fatalf("full catalog changed: %+v", packs[0])
+	}
+	packs, err = fetchCharacterCatalog(srv.URL, false, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packs[0].URL != mac || packs[0].ZipBytes != 60 {
+		t.Fatalf("macOS catalog should select HEVC macUrl: %+v", packs[0])
 	}
 }
 
@@ -162,6 +180,20 @@ func TestValidateManifest(t *testing.T) {
 	sprite.Actions[0].File = "spritesheet.webp"
 	if err := validateUserImport(sprite); err == nil {
 		t.Fatal("custom sprite pack should be rejected")
+	}
+}
+
+func TestValidateManifestAcceptsMovForMacPack(t *testing.T) {
+	m := &CharacterManifest{
+		SchemaVersion: 1, ID: "kimi", Name: "Kimi", Cover: "cover.webp",
+		Slots: map[string]StringList{"idle": {"待机"}},
+		Actions: []CharacterAction{
+			{ID: "待机", Category: "日常", File: "animations/idle.mov"},
+			{ID: "挥手", Category: "点击", File: "animations/wave.mov"},
+		},
+	}
+	if err := validateManifest(m); err != nil {
+		t.Fatalf("mac HEVC .mov manifest rejected: %v", err)
 	}
 }
 

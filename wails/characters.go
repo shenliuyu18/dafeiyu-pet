@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -534,14 +535,14 @@ func validateManifest(m *CharacterManifest) error {
 			return fmt.Errorf("动作「%s」的 file 必须是包内相对路径", a.ID)
 		}
 		switch strings.ToLower(path.Ext(a.File)) {
-		case ".webm":
+		case ".webm", ".mov": // .mov 为 macOS 专用 HEVC-with-Alpha 素材
 		case ".webp":
 			// 只有官方图集包（kind=sprite，gptv1）用单张 spritesheet
 			if m.Kind != "sprite" {
-				return fmt.Errorf("动作「%s」只支持 .webm 透明视频（图集形象请把 kind 设为 sprite）", a.ID)
+				return fmt.Errorf("动作「%s」只支持 .webm/.mov 透明视频（图集形象请把 kind 设为 sprite）", a.ID)
 			}
 		default:
-			return fmt.Errorf("动作「%s」只支持 .webm 透明视频或 .webp 图集（当前 %s）", a.ID, path.Ext(a.File))
+			return fmt.Errorf("动作「%s」只支持 .webm/.mov 透明视频或 .webp 图集（当前 %s）", a.ID, path.Ext(a.File))
 		}
 	}
 	for name, list := range m.Slots {
@@ -796,6 +797,13 @@ func validateUserImport(m *CharacterManifest) error {
 	}
 	if m.Kind == "sprite" {
 		return errors.New("图集（spritesheet）形象暂不支持自制导入，请使用 .webm 透明视频")
+	}
+	if goruntime.GOOS != "darwin" {
+		for _, a := range m.Actions {
+			if strings.EqualFold(path.Ext(a.File), ".mov") {
+				return errors.New("HEVC (.mov) 形象包仅支持 macOS，当前系统请使用 WebM 版")
+			}
+		}
 	}
 	return nil
 }
@@ -1198,10 +1206,22 @@ type CatalogPack struct {
 	LiteZip      string `json:"liteZip"`
 	LiteZipBytes int64  `json:"liteZipBytes"`
 	LiteURL      string `json:"liteUrl"`
+	MacZip       string `json:"macZip"`
+	MacZipBytes  int64  `json:"macZipBytes"`
+	MacURL       string `json:"macUrl"`
 }
 
-// Lite 版下载 480×270 的压缩包；catalog 里没有 lite 字段时仍回落到完整包。
-func packForVariant(p CatalogPack, lite bool) CatalogPack {
+// 按运行平台与 Lite 变体选择实际下载地址：
+// macOS 没有 VP9 alpha，优先下载 HEVC-with-Alpha 的 macUrl（图集包等没有 macUrl 的仍走常规包）；
+// 其余平台 Lite 版下载 480×270 的压缩包，catalog 里没有 lite 字段时回落到完整包。
+func packForVariant(p CatalogPack, lite bool, platform string) CatalogPack {
+	if platform == "darwin" && p.MacURL != "" {
+		p.URL = p.MacURL
+		if p.MacZipBytes > 0 {
+			p.ZipBytes = p.MacZipBytes
+		}
+		return p
+	}
 	if lite && p.LiteURL != "" {
 		p.URL = p.LiteURL
 		if p.LiteZipBytes > 0 {
@@ -1213,11 +1233,11 @@ func packForVariant(p CatalogPack, lite bool) CatalogPack {
 
 // FetchCharacterCatalog 拉取可下载的形象包列表，失败返回空列表（商店里只显示已安装的）
 func (a *App) FetchCharacterCatalog() ([]CatalogPack, error) {
-	return fetchCharacterCatalog(packCatalogURL, isLite())
+	return fetchCharacterCatalog(packCatalogURL, isLite(), goruntime.GOOS)
 }
 
 // fetchCharacterCatalog 并发请求直连与所有镜像，取最先返回的有效目录。
-func fetchCharacterCatalog(catalogURL string, lite bool) ([]CatalogPack, error) {
+func fetchCharacterCatalog(catalogURL string, lite bool, platform string) ([]CatalogPack, error) {
 	candidates := mirrorCandidates(catalogURL)
 	if isGitHubURL(catalogURL) {
 		sep := "?"
@@ -1238,7 +1258,7 @@ func fetchCharacterCatalog(catalogURL string, lite bool) ([]CatalogPack, error) 
 	defer cancel()
 	for _, u := range candidates {
 		go func(u string) {
-			packs, err := fetchCatalogOnce(ctx, u, lite)
+			packs, err := fetchCatalogOnce(ctx, u, lite, platform)
 			ch <- catalogResult{packs: packs, err: err}
 		}(u)
 	}
@@ -1257,7 +1277,7 @@ func fetchCharacterCatalog(catalogURL string, lite bool) ([]CatalogPack, error) 
 	return nil, lastErr
 }
 
-func fetchCatalogOnce(ctx context.Context, u string, lite bool) ([]CatalogPack, error) {
+func fetchCatalogOnce(ctx context.Context, u string, lite bool, platform string) ([]CatalogPack, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -1283,7 +1303,7 @@ func fetchCatalogOnce(ctx context.Context, u string, lite bool) ([]CatalogPack, 
 	}
 	packs := make([]CatalogPack, 0, len(doc.Packs))
 	for _, p := range doc.Packs {
-		p = packForVariant(p, lite)
+		p = packForVariant(p, lite, platform)
 		// 目录来自第三方 JSON；只保留当前变体实际下载地址在 GitHub 上的包，
 		// 防止目录被替换后把用户引到内网或任意 zip。
 		if !isGitHubURL(p.URL) {

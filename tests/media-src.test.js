@@ -36,6 +36,15 @@ test('非内置形象（形象包）不受 macOS HEVC 影响', () => {
   );
 });
 
+test('macOS 形象包 HEVC .mov 动作走 canvas 呈现', () => {
+  const src = animSrc({
+    name: '待机', animDir: '../characters/kimi/', baseDir: BASE,
+    file: '../characters/kimi/animations/待机.mov', platform: 'darwin', macAlpha: null,
+  });
+  assert.equal(src, '../characters/kimi/animations/待机.mov');
+  assert.equal(needsCanvasVideo('darwin', src), true);
+});
+
 test('Linux 需要 blob 兜底，其它平台不需要', () => {
   assert.equal(needsBlobMedia('linux'), true);
   assert.equal(needsBlobMedia('darwin'), false);

@@ -25,3 +25,10 @@ test('构建脚本的路径改写覆盖所有会拼 characters 的前端文件',
   assert.match(src, /features[\s\S]*rewrite|rewrite[\s\S]*features/,
     'features 下的文件同样需要改写 characters 路径');
 });
+
+test('wails-prepare 按平台剔除无关动画素材', () => {
+  const src = read('tools/wails-prepare.js');
+  assert.match(src, /target !== 'mac'[^\n]*anims-mac/, '非 macOS 构建应排除 HEVC anims-mac');
+  assert.match(src, /target === 'mac'[^\n]*\.webm/i, 'macOS 构建应排除用不到的 WebM 动画');
+  assert.match(src, /target === 'mac'[\s\S]*manifest\.json/, 'macOS 构建应校验 HEVC 素材完整性');
+});

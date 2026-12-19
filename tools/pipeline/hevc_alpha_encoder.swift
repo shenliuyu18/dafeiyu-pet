@@ -13,7 +13,7 @@ enum EncoderError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .invalidArguments:
-            return "usage: hevc-alpha-encoder <output.mov> <width> <height> <fps>"
+            return "usage: hevc-alpha-encoder <output.mov> <width> <height> <fps> [videoQuality 0-1] [alphaQuality 0-1] [maxKeyFrameInterval] [avgBitRateKbps]"
         case .cannotCreatePixelBuffer:
             return "failed to create a BGRA pixel buffer"
         case .emptyInput:
@@ -51,21 +51,36 @@ func waitUntilReady(_ input: AVAssetWriterInput, writer: AVAssetWriter) throws {
 }
 
 func encode() throws {
-    guard CommandLine.arguments.count == 5,
-          let width = Int(CommandLine.arguments[2]), width > 0,
-          let height = Int(CommandLine.arguments[3]), height > 0,
-          let fps = Int32(CommandLine.arguments[4]), fps > 0 else {
+    let args = CommandLine.arguments
+    guard args.count >= 5, args.count <= 9,
+          let width = Int(args[2]), width > 0,
+          let height = Int(args[3]), height > 0,
+          let fps = Int32(args[4]), fps > 0 else {
+        throw EncoderError.invalidArguments
+    }
+    let videoQuality = args.count > 5 ? Double(args[5]) ?? -1 : 0.50
+    let alphaQuality = args.count > 6 ? Double(args[6]) ?? -1 : 0.50
+    let keyFrameInterval = args.count > 7 ? Int(args[7]) ?? -1 : 48
+    let bitRateKbps = args.count > 8 ? Int(args[8]) ?? -1 : 0
+    guard (0...1).contains(videoQuality), (0...1).contains(alphaQuality),
+          keyFrameInterval >= 0, bitRateKbps >= 0 else {
         throw EncoderError.invalidArguments
     }
 
-    let outputURL = URL(fileURLWithPath: CommandLine.arguments[1])
+    let outputURL = URL(fileURLWithPath: args[1])
     try? FileManager.default.removeItem(at: outputURL)
 
     let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
-    let compression: [String: Any] = [
-        AVVideoQualityKey: 0.75,
-        kVTCompressionPropertyKey_TargetQualityForAlpha as String: 0.75,
+    var compression: [String: Any] = [
+        AVVideoQualityKey: videoQuality,
+        kVTCompressionPropertyKey_TargetQualityForAlpha as String: alphaQuality,
     ]
+    if keyFrameInterval > 0 {
+        compression[AVVideoMaxKeyFrameIntervalKey] = keyFrameInterval
+    }
+    if bitRateKbps > 0 {
+        compression[AVVideoAverageBitRateKey] = bitRateKbps * 1000
+    }
     let settings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.hevcWithAlpha,
         AVVideoWidthKey: width,
@@ -158,4 +173,3 @@ do {
     FileHandle.standardError.write(Data("hevc-alpha-encoder: \(error)\n".utf8))
     exit(1)
 }
-

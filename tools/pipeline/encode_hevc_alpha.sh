@@ -22,6 +22,14 @@
 
 set -euo pipefail
 
+# ---- 编码质量参数（可在 CI/本地用环境变量覆盖做对照） ----
+# 0.50 与 VP9 CRF 32 观感接近；实测样本体积约为旧默认 0.75/0.75 的 30%，
+# 比源 WebM 还小；GOP 48（2 秒）在保真与体积之间折中。
+video_quality=${HEVC_VIDEO_QUALITY:-0.50}
+alpha_quality=${HEVC_ALPHA_QUALITY:-0.50}
+keyframe_interval=${HEVC_KEYFRAME_INTERVAL:-48}
+average_bitrate_kbps=${HEVC_AVG_BITRATE_KBPS:-0}
+
 # ---- 参数：素材目录 / 输出目录 ----
 # 兼容两种素材布局：直接给目录，或相对 main-repo/（流水线 clone 主仓库后）
 if [[ -n "$1" ]]; then
@@ -107,7 +115,7 @@ for source_file in "${webm_files[@]}"; do
     -f rawvideo \
     -pix_fmt bgra \
     pipe:1 \
-    | "$encoder_bin" "$temp_output" 640 360 24
+    | "$encoder_bin" "$temp_output" 640 360 24 "$video_quality" "$alpha_quality" "$keyframe_interval" "$average_bitrate_kbps"
   mv -f "$temp_output" "$output_file"
   temp_output=''
   (( converted += 1 ))

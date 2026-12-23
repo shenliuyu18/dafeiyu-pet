@@ -571,7 +571,8 @@ func (a *App) cursorLoop() {
 		now := time.Now()
 		if now.Sub(lastProbe) > 2*time.Second {
 			lastProbe = now
-			wa = getWorkArea()
+			// 必须按用户选中的显示器刷新，否则多屏时每 2 秒会被主屏工作区覆盖、宠物被吸回主屏。
+			wa = a.selectedWorkArea()
 			dpi := getDPI(a.hwnd)
 			if dpi <= 0 {
 				dpi = 96
@@ -591,6 +592,23 @@ func (a *App) cursorLoop() {
 			oldWa, oldDpi := a.workArea, a.dpi
 			a.workArea = wa
 			a.dpi = probeScale
+			// 分辨率/缩放变化后工作区会缩，宠物坐标必须重新夹回，
+			// 否则宠物和命中区会留在屏幕外，表现为“消失/点不到”。
+			ww := float64(wa.Right-wa.Left) / probeScale
+			wh := float64(wa.Bottom-wa.Top) / probeScale
+			ps := a.petScale
+			if a.petX > ww-80*ps {
+				a.petX = ww - 80*ps
+			}
+			if a.petY > wh-80*ps {
+				a.petY = wh - 80*ps
+			}
+			if a.petX < 0 {
+				a.petX = 0
+			}
+			if a.petY < 0 {
+				a.petY = 0
+			}
 			crashLog("geo-change", fmt.Sprintf("wa %+v->%+v dpi %.2f->%.2f fsHidden=%v", oldWa, wa, oldDpi, probeScale, fsHidden))
 		}
 		px, py, ps, init := a.petX, a.petY, a.petScale, a.petInit
@@ -613,6 +631,10 @@ func (a *App) cursorLoop() {
 		}
 		if changed {
 			a.updateWindowRegion(true)
+			a.emit("monitor-changed", map[string]interface{}{
+				"x": px, "y": py,
+				"w": wa.Right - wa.Left, "h": wa.Bottom - wa.Top,
+			})
 		}
 
 		cx := float64(p.X-wa.Left) / dpiScale

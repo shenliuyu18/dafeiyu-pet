@@ -149,10 +149,24 @@ func monitorEntries() []monitorEnumEntry {
 	}}
 }
 
+// validatedMonitorKey 返回仍然存在的选中屏标识；显示器被拔掉后返回 ""（跟随主屏）。
+func (a *App) validatedMonitorKey() string {
+	sel := a.getString("monitor", "")
+	if sel == "" {
+		return ""
+	}
+	for _, m := range monitorEntries() {
+		if m.Key == sel {
+			return sel
+		}
+	}
+	return ""
+}
+
 // monitorListForUI 返回设置页需要的显示器列表；首个平铺项表示“跟随主屏”。
 func (a *App) monitorListForUI() []map[string]interface{} {
 	out := make([]map[string]interface{}, 0, maxInstances)
-	sel := a.getString("monitor", "")
+	sel := a.validatedMonitorKey()
 	for i, m := range monitorEntries() {
 		label := m.Label
 		if i == 0 {
@@ -168,7 +182,7 @@ func (a *App) monitorListForUI() []map[string]interface{} {
 
 // MonitorList 给前端读取显示器列表（设置页打开时调用）。
 func (a *App) MonitorList() map[string]interface{} {
-	return map[string]interface{}{"monitors": a.monitorListForUI(), "selected": a.getString("monitor", "")}
+	return map[string]interface{}{"monitors": a.monitorListForUI(), "selected": a.validatedMonitorKey()}
 }
 
 // SetMonitor 切换宠物所在显示器：写入状态、移动窗口、夹取宠物位置。
@@ -208,15 +222,25 @@ func (a *App) selectedWorkArea() RECT {
 func (a *App) moveToMonitor(wa RECT) {
 	a.windowOpMu.Lock()
 	defer a.windowOpMu.Unlock()
-	dpi := 96.0
 	a.mu.Lock()
 	h := a.hwnd
-	if a.dpi > 0 {
-		dpi = a.dpi
-	}
 	a.workArea = wa
-	ww := float64(wa.Right-wa.Left) / dpi
-	wh := float64(wa.Bottom-wa.Top) / dpi
+	a.mu.Unlock()
+
+	if h != 0 {
+		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top),
+			uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate)
+	}
+	// 目标屏 DPI 可能和原屏不同：位置已经切过去后重新取一次，
+	// 再按新 DPI 把宠物夹回工作区，避免跨缩放屏时坐标越界。
+	scale := 1.0
+	if dpi := getDPI(h); dpi > 0 {
+		scale = float64(dpi) / 96.0
+	}
+	a.mu.Lock()
+	a.dpi = scale
+	ww := float64(wa.Right-wa.Left) / scale
+	wh := float64(wa.Bottom-wa.Top) / scale
 	ps := a.petScale
 	if a.petX > ww-80*ps {
 		a.petX = ww - 80*ps
@@ -232,11 +256,6 @@ func (a *App) moveToMonitor(wa RECT) {
 	}
 	px, py := a.petX, a.petY
 	a.mu.Unlock()
-
-	if h != 0 {
-		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top),
-			uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate)
-	}
 	crashLog("monitor", "moved to work area")
 	a.updateWindowRegion(true)
 	// 前端按窗口内坐标渲染，通知它刷新画布尺寸与位置

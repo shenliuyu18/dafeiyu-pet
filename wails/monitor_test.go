@@ -62,3 +62,28 @@ func TestMonitorListForUIAlwaysHasSelection(t *testing.T) {
 		t.Fatalf("no current monitor in %+v", list)
 	}
 }
+
+func TestMonitorListDropsMissingSelection(t *testing.T) {
+	prev := isolatedMode
+	isolatedMode = true
+	t.Cleanup(func() { isolatedMode = prev })
+
+	a := &App{state: map[string]interface{}{"monitor": "ghost-monitor"}}
+	r := a.MonitorList()
+	if sel, _ := r["selected"].(string); sel != "" {
+		t.Fatalf("stale selection should be cleared, got %q", sel)
+	}
+	list, _ := r["monitors"].([]map[string]interface{})
+	if len(list) == 0 {
+		t.Fatalf("no monitors")
+	}
+	cur := false
+	for _, m := range list {
+		if v, _ := m["current"].(bool); v {
+			cur = true
+		}
+	}
+	if !cur {
+		t.Fatalf("no current monitor after stale selection: %+v", list)
+	}
+}

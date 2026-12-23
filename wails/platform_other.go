@@ -609,6 +609,20 @@ func (a *App) MonitorList() map[string]interface{} {
 			}
 		}
 	}
+	// 选中的显示器可能已被拔掉：校验其仍在列表中，否则回退“跟随主屏”，
+	// 避免设置页出现“没有任何当前项”的空选状态。
+	if selected != "" {
+		found := false
+		for _, m := range monitors {
+			if strv(m["key"], "") == selected {
+				found = true
+				break
+			}
+		}
+		if !found {
+			selected = ""
+		}
+	}
 	if selected == "" {
 		for _, m := range monitors {
 			if main, _ := m["main"].(bool); main {

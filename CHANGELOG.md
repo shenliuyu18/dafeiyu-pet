@@ -18,6 +18,7 @@
 -   **密钥加密**：非 Windows 平台用系统钥匙串（macOS Keychain / Linux Secret Service）保存主密钥，再用 AES-256-GCM 加密 API Key，状态文件只落密文
 -   **安装包**：新增 `.deb`、AppImage 与 macOS `.dmg` 打包脚本，并接入跨平台构建工作流
 -   **多开与进程通信（Linux / macOS）**：与 Windows 同一套语义，最多 16 只；每只独占槽位文件锁，通过本机回环 HTTP + token 互相控制（显示/隐藏/投喂/退出/刷新账本/共享设置同步）；托盘只由启动最早的实例持有，它退出后由下一只自动接管，菜单新增「再养一只 / 全部显示 / 全部藏起 / 全部退出」
+-   **多显示器选择（Windows / macOS / Linux）**：设置 → 待机与自动动作新增「显示在哪块屏幕」，可把桌宠固定到任意显示器；切换后窗口与命中区域同步迁移，重启后仍记住选择
 -   **自动更新（Linux / macOS）**：按平台匹配 AppImage / deb / dmg 资产；以 AppImage 运行时下载完成后原子替换自身并自动重新拉起，deb / dmg 交给系统默认程序打开
 -   **相遇日回填（Linux / macOS）**：用 `stat` 读取目录创建时间（Linux 不支持 birth time 时退回 change time），老安装升级不再从「第 1 天」重新计
 

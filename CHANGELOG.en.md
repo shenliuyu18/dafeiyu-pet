@@ -18,6 +18,7 @@ macOS / Linux support is in development; this version is not released yet and th
 -   **Secret encryption**: non-Windows platforms keep a master key in the OS keychain (macOS Keychain / Linux Secret Service) and encrypt API keys with AES-256-GCM, so the state file only contains ciphertext
 -   **Packages**: new `.deb`, AppImage and macOS `.dmg` packaging scripts wired into the cross-platform workflow
 -   **Multiple pets and IPC (Linux / macOS)**: same semantics as Windows, up to 16 pets; each holds its own slot file lock and they control each other over loopback HTTP with a token (show/hide/feed/quit/ledger refresh/shared-settings sync). The oldest instance owns the tray and hands it over automatically when it exits; the menu gains "Add another pet / Show all / Hide all / Quit all"
+-   **Multi-monitor selection (Windows / macOS / Linux)**: Settings → Idle & actions gains a "Which screen" picker to pin the pet to any display; the window and hit regions move with it and the choice survives restarts
 -   **Auto-update (Linux / macOS)**: matches AppImage / deb / dmg assets per platform; when running as AppImage it atomically replaces itself and relaunches after the download, while deb / dmg are opened with the system handler
 -   **Meeting-day backfill (Linux / macOS)**: reads the directory creation time via `stat` (falls back to change time when Linux has no birth time), so upgrading an existing install no longer restarts the count at "day 1"
 

@@ -130,8 +130,10 @@ jobs:
       - name: 打包 dmg（完整版）
         run: |
           VERSION="$(node -p "require('./package.json').version")"
+          ls -la wails/build/bin
           bash tools/package-dmg.sh wails/build/bin/dafeiyu-pet.app "$VERSION" full
-          cp -R wails/build/bin/dafeiyu-pet.app dist/dafeiyu-pet.app
+          # mv 而非 cp：避免 build/bin 与 dist 各留一份完整 .app 占磁盘
+          mv wails/build/bin/dafeiyu-pet.app dist/dafeiyu-pet.app
       - name: Go 单元测试（macOS）
         working-directory: wails
         run: go test ./...
@@ -146,8 +148,12 @@ jobs:
       - name: 打包 dmg（Lite）
         run: |
           VERSION="$(node -p "require('./package.json').version")"
+          ls -la wails/build/bin
+          df -h /
+          du -sh dist wails/build/bin assets assets-lite 2>/dev/null || true
           bash tools/package-dmg.sh wails/build/bin/dafeiyu-pet-lite.app "$VERSION" lite
-          cp -R wails/build/bin/dafeiyu-pet-lite.app dist/dafeiyu-pet-lite.app
+          mv wails/build/bin/dafeiyu-pet-lite.app dist/dafeiyu-pet-lite.app
+          ls -lh dist
       - name: 上传构建物
         uses: actions/upload-artifact@v7
         with:

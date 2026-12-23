@@ -151,6 +151,22 @@ static int window_is_mapped(Display *d, Window w) {
   if (!XGetWindowAttributes(d, w, &at)) return -1;
   return at.map_state == IsViewable ? 1 : 0;
 }
+
+// 通过 EWMH 重新声明 _NET_WM_STATE_ABOVE（在自建 X 连接里发送，避免在非主线程直接调 GTK）。
+static void apply_above_hint(Display *d, Window w) {
+  XEvent e;
+  memset(&e, 0, sizeof(e));
+  e.xclient.type = ClientMessage;
+  e.xclient.window = w;
+  e.xclient.message_type = XInternAtom(d, "_NET_WM_STATE", False);
+  e.xclient.format = 32;
+  e.xclient.data.l[0] = 1; // _NET_WM_STATE_ADD
+  e.xclient.data.l[1] = XInternAtom(d, "_NET_WM_STATE_ABOVE", False);
+  e.xclient.data.l[2] = 0;
+  e.xclient.data.l[3] = 1;
+  XSendEvent(d, DefaultRootWindow(d), False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+  XFlush(d);
+}
 */
 import "C"
 
@@ -331,6 +347,23 @@ func linuxPetWindowMapped() (found bool, mapped bool) {
 	return true, C.window_is_mapped(dpy, win) == 1
 }
 
+// linuxEnsureAbove 用独立 X 连接发 EWMH _NET_WM_STATE_ABOVE，重新声明置顶（不触碰 GTK 主线程）。
+func linuxEnsureAbove() bool {
+	dpy := C.XOpenDisplay(nil)
+	if dpy == nil {
+		return false
+	}
+	defer C.XCloseDisplay(dpy)
+	title := C.CString("大肥鱼")
+	defer C.free(unsafe.Pointer(title))
+	win := C.find_target(dpy, C.ulong(os.Getpid()), title)
+	if win == 0 {
+		return false
+	}
+	C.apply_above_hint(dpy, win)
+	return true
+}
+
 var lastLinuxTopmost atomic.Int64
 
 // selfHealWindow 周期性兜底：重新声明 keep_above（每 10 秒一次，避免和其它置顶窗口互顶），
@@ -346,7 +379,7 @@ func (a *App) selfHealWindow() bool {
 	fixed := false
 	if time.Since(time.Unix(0, lastLinuxTopmost.Load())) > 10*time.Second {
 		lastLinuxTopmost.Store(time.Now().UnixNano())
-		runtime.WindowSetAlwaysOnTop(ctx, true)
+		linuxEnsureAbove()
 	}
 	if found, mapped := linuxPetWindowMapped(); found && !mapped {
 		runtime.WindowShow(ctx)

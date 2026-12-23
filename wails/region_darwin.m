@@ -409,7 +409,7 @@ int dafeiyu_darwin_fullscreen_probe(char *out, int cap) {
                 NSUInteger len = json.length;
                 if (len >= (NSUInteger)n) len = (NSUInteger)n - 1;
                 memcpy(buf, json.bytes, len);
-                buf[len] = ' ';
+                buf[len] = '\0';
             }
         }
     });

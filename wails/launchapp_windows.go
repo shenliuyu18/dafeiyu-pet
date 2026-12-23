@@ -29,3 +29,7 @@ func launchAppPath(p string) error {
 	// 路径里的空格、&、% 不会被当成命令分隔符或变量展开。
 	return shellOpenPath(p)
 }
+
+func (a *App) pickAppFilterLabel() string {
+	return a.t("应用 / 快捷方式", "Applications / shortcuts", "アプリ / ショートカット")
+}

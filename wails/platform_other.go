@@ -473,7 +473,7 @@ func openFileDialog(ctx context.Context, title, appLabel, allLabel string) (stri
 		Title: title,
 		Filters: []runtime.FileFilter{
 			{DisplayName: appLabel, Pattern: "*"},
-			{DisplayName: allLabel, Pattern: "*.*"},
+			{DisplayName: allLabel, Pattern: "*"},
 		},
 	})
 }
@@ -483,7 +483,7 @@ func pickPackFile(ctx context.Context, title, packLabel, allLabel string) (strin
 		Title: title,
 		Filters: []runtime.FileFilter{
 			{DisplayName: packLabel, Pattern: "*.zip"},
-			{DisplayName: allLabel, Pattern: "*.*"},
+			{DisplayName: allLabel, Pattern: "*"},
 		},
 	})
 }

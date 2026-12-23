@@ -992,7 +992,7 @@ func validChar(s string) bool {
 func (a *App) PickApp() string {
 	p, err := openFileDialog(a.ctx,
 		a.t("选择要和桌宠一起启动的应用", "Choose an app to launch with the pet", "ペットと一緒に起動するアプリを選択"),
-		a.t("应用 / 快捷方式", "Applications / shortcuts", "アプリ / ショートカット"),
+		a.pickAppFilterLabel(),
 		a.t("所有文件", "All files", "すべてのファイル"))
 	if err != nil {
 		return ""

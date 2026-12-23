@@ -72,3 +72,7 @@ func startDetached(name string, args ...string) error {
 	_ = cmd.Process.Release()
 	return nil
 }
+
+func (a *App) pickAppFilterLabel() string {
+	return a.t("应用程序 / 可执行文件", "Applications / executables", "アプリ / 実行ファイル")
+}

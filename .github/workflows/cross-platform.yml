@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: assets-lite
-          key: lite-assets-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py') }}
+          key: lite-assets-macos-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py') }}
       - name: 缓存 macOS 透明素材（完整版）
         id: cache-anims-mac
         uses: actions/cache@v4
@@ -74,7 +74,7 @@ jobs:
             echo "$RUNNER_TEMP/mac-ffmpeg" >> "$GITHUB_PATH"
             echo "FFMPEG_BIN=$ffmpeg_bin" >> "$GITHUB_ENV"
           fi
-          "$ffmpeg_bin" -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
+          "$ffmpeg_bin" -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && "$ffmpeg_bin" -hide_banner -encoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
       - name: 生成 Lite 压缩素材
         if: steps.cache-lite-assets.outputs.cache-hit != 'true'
         run: python3 tools/build-lite-assets.py
@@ -183,7 +183,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: assets-lite
-          key: lite-assets-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py') }}
+          key: lite-assets-linux-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py') }}
       - name: 生成 Lite 压缩素材
         if: steps.cache-lite-assets.outputs.cache-hit != 'true'
         run: python3 tools/build-lite-assets.py

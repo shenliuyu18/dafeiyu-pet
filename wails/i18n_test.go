@@ -37,6 +37,20 @@ func TestPetStatusIncludesLang(t *testing.T) {
 	}
 }
 
+func TestLangFromAppleLanguages(t *testing.T) {
+	cases := map[string]string{
+		"(\n    \"zh-Hans-CN\",\n    \"en-US\"\n)\n": "zh",
+		"(\n    \"ja-JP\"\n)\n":                      "ja",
+		"(\n    \"en-US\",\n    \"zh-Hans\"\n)\n":    "en",
+		"": "",
+	}
+	for in, want := range cases {
+		if got := langFromAppleLanguages(in); got != want {
+			t.Errorf("langFromAppleLanguages(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestLangFromLANGID(t *testing.T) {
 	cases := map[uint32]string{
 		0x0804: "zh", // zh-CN

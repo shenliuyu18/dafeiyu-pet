@@ -144,14 +144,24 @@ static void apply_input_hint(Display *d, Window w, int focusable) {
   }
   XFlush(d);
 }
+
+// 读窗口当前是否 mapped（IsViewable）：用于自愈巡检发现“应该可见却被 WM 取消映射”。
+static int window_is_mapped(Display *d, Window w) {
+  XWindowAttributes at;
+  if (!XGetWindowAttributes(d, w, &at)) return -1;
+  return at.map_state == IsViewable ? 1 : 0;
+}
 */
 import "C"
 
 import (
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const x11RegionMinInterval = 80 * time.Millisecond
@@ -162,6 +172,9 @@ var (
 )
 
 func (a *App) updateWindowRegion(force bool) {
+	if a.ctx == nil {
+		return
+	}
 	a.regionMu.Lock()
 	if force {
 		a.regionAt = time.Time{}
@@ -181,6 +194,9 @@ func (a *App) updateWindowRegion(force bool) {
 	a.mu.Lock()
 	hidden, fsHidden, panel, drag := a.hidden, a.fsHidden, a.panelOpen, a.dragging
 	init := a.petInit
+	px, py, ps := a.petX, a.petY, a.petScale
+	wa := a.workArea
+	scale := a.dpi
 	hold := time.Now().Before(a.panelHold) || time.Now().Before(a.regionHold)
 	boxes := append([]RegionBox(nil), a.regionBoxes...)
 	a.mu.Unlock()
@@ -190,21 +206,48 @@ func (a *App) updateWindowRegion(force bool) {
 	if hidden || fsHidden {
 		return
 	}
+	if scale <= 0 {
+		scale = 1
+	}
+	if ps <= 0 {
+		ps = 1
+	}
 	var rects []int32
 	full := panel || drag || hold
 	if !full {
 		if !init {
-			// 前端尚未上报时的兜底：贴近主体可见范围（与 Windows 兜底一致）
-			boxes = []RegionBox{{X: 76, Y: 132, W: 150, H: 187, Hit: true}}
+			// 前端尚未上报时的兜底：贴近主体可见范围（与 Windows 兜底一致，按位置/缩放换算）
+			boxes = []RegionBox{{X: px + 76*ps, Y: py + 132*ps, W: 150 * ps, H: 187 * ps, Hit: true}}
 		} else if len(boxes) == 0 {
-			// 兜底：贴近主体可见范围
-			boxes = []RegionBox{{X: 76, Y: 132, W: 150, H: 187, Hit: true}}
+			boxes = []RegionBox{{X: px + 76*ps, Y: py + 132*ps, W: 150 * ps, H: 187 * ps, Hit: true}}
 		}
+		// 窗口物理像素尺寸：工作区为 GTK 逻辑坐标，乘以显示缩放得到 X11 物理像素。
+		physW := float64(wa.Right-wa.Left) * scale
+		physH := float64(wa.Bottom-wa.Top) * scale
 		for _, b := range boxes {
 			if !(b.W > 0) || !(b.H > 0) {
 				continue
 			}
-			rects = append(rects, int32(b.X), int32(b.Y), int32(b.W), int32(b.H))
+			x0 := b.X * scale
+			y0 := b.Y * scale
+			x1 := (b.X + b.W) * scale
+			y1 := (b.Y + b.H) * scale
+			if x0 < 0 {
+				x0 = 0
+			}
+			if y0 < 0 {
+				y0 = 0
+			}
+			if physW > 0 && x1 > physW {
+				x1 = physW
+			}
+			if physH > 0 && y1 > physH {
+				y1 = physH
+			}
+			if x1 <= x0 || y1 <= y0 {
+				continue
+			}
+			rects = append(rects, int32(x0), int32(y0), int32(x1-x0), int32(y1-y0))
 		}
 	}
 	x11SubmitShape(rects)
@@ -264,8 +307,54 @@ func x11ShapeWorker() {
 // platformWindowInfo 在 Linux 上没有对应实现（Windows/macOS 才有原生窗口句柄体系）。
 func platformWindowInfo() string { return "" }
 
+// 以下 macOS 原生符号只在 platform_other.go 的 darwin 分支里调用（运行时守卫），
+// Linux 构建给出空实现。
+func darwinHideWindowNative() bool     { return false }
+func darwinShowWindowNoActivate() bool { return false }
+
 // applyInteractive 在 Linux 上没有额外的整窗交互开关（穿透由 ShapeInput 区域控制）。
 func (a *App) applyInteractive() {}
+
+// linuxPetWindowMapped 查询宠物 X11 窗口是否存在以及是否 IsViewable。
+func linuxPetWindowMapped() (found bool, mapped bool) {
+	dpy := C.XOpenDisplay(nil)
+	if dpy == nil {
+		return false, false
+	}
+	defer C.XCloseDisplay(dpy)
+	title := C.CString("大肥鱼")
+	defer C.free(unsafe.Pointer(title))
+	win := C.find_target(dpy, C.ulong(os.Getpid()), title)
+	if win == 0 {
+		return false, false
+	}
+	return true, C.window_is_mapped(dpy, win) == 1
+}
+
+var lastLinuxTopmost atomic.Int64
+
+// selfHealWindow 周期性兜底：重新声明 keep_above（每 10 秒一次，避免和其它置顶窗口互顶），
+// 发现窗口应在显示却未 mapped 时重新 WindowShow。
+func (a *App) selfHealWindow() bool {
+	a.mu.Lock()
+	ok := a.shown && !a.hidden && !a.fsHidden && !a.quitting
+	ctx := a.ctx
+	a.mu.Unlock()
+	if !ok || ctx == nil {
+		return false
+	}
+	fixed := false
+	if time.Since(time.Unix(0, lastLinuxTopmost.Load())) > 10*time.Second {
+		lastLinuxTopmost.Store(time.Now().UnixNano())
+		runtime.WindowSetAlwaysOnTop(ctx, true)
+	}
+	if found, mapped := linuxPetWindowMapped(); found && !mapped {
+		runtime.WindowShow(ctx)
+		crashLog("self-heal", "linux pet window unmapped -> show")
+		fixed = true
+	}
+	return fixed
+}
 
 // applyFocusable 通过 WM_HINTS.input 控制点击时是否让窗口管理器把键盘焦点给桌宠，
 // 与 Windows 的 WS_EX_NOACTIVATE / 设置面板聚焦语义对齐。

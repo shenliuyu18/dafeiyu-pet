@@ -7,6 +7,11 @@ function handleInit(st) {
   // 主进程所在系统（windows / linux / darwin）。Linux 的 WebKitGTK 播放管线读不了
   // wails:// 自定义协议的 <video src>（GStreamer 源插件不认识该协议），需要前端转 blob。
   window.__petPlatform = typeof st.platform === 'string' ? st.platform : '';
+  // 字体预设与平台专属设置在 CSS / init 里按系统区分（macOS / Linux 使用各自系统字体）。
+  document.documentElement.dataset.os = window.__petPlatform;
+  // macOS 的 WKWebView 没有关闭 GPU 合成的公开接口：隐藏「低功耗模式」开关，保留省电模式。
+  const lowPowerSec = document.getElementById('set-lowpower-sec');
+  if (lowPowerSec) lowPowerSec.style.display = window.__petPlatform === 'darwin' ? 'none' : '';
   // macOS 上 WKWebView 不支持 VP9 WebM 的 alpha 通道，构建时会另备 HEVC-with-Alpha
   // 的 .mov 透明素材；主进程把覆盖到的动作名列在这里（未生成时为空）。
   if (typeof setMacAlphaList === 'function') setMacAlphaList(st.macAlpha);

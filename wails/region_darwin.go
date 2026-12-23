@@ -12,6 +12,7 @@ package main
 
 /*
 #cgo LDFLAGS: -framework Cocoa -framework ApplicationServices
+#include <stdlib.h>
 #include "region_darwin.h"
 */
 import "C"
@@ -33,6 +34,10 @@ var darwinNoWindowLogged atomic.Bool
 // darwinPointerLoop 按「鼠标位置 + 命中盒」轮询完成。这里负责把窗口改成真透明，
 // 并确保穿透轮询已经启动。
 func (a *App) updateWindowRegion(force bool) {
+	// 单元测试（未启动 Wails）没有 ctx：原生调用依赖主线程 dispatch，测试协程里直接跳过。
+	if a.ctx == nil {
+		return
+	}
 	if force {
 		a.applyDarwinTransparent()
 	}
@@ -58,6 +63,15 @@ func (a *App) ensureDarwinPointerLoop() {
 	}
 }
 
+// darwinShowWindowNoActivate 用 orderFront 显示（不 activate，不抢前台焦点）。
+func darwinShowWindowNoActivate() bool {
+	return C.dafeiyu_darwin_window_set_visible(1) == 1
+}
+
+func darwinHideWindowNative() bool {
+	return C.dafeiyu_darwin_window_set_visible(0) == 1
+}
+
 // platformWindowInfo 返回主窗口的 NSWindow 属性（调试用）：transparent/尺寸/层级等。
 func platformWindowInfo() string {
 	buf := make([]byte, 512)
@@ -69,9 +83,13 @@ func platformWindowInfo() string {
 }
 
 // darwinPointerLoop 周期性判断鼠标是否落在可交互区域（角色命中区、气泡、面板），
-// 据此开关窗口的 ignoresMouseEvents 实现逐像素点击穿透。
+// 据此开关窗口的 ignoresMouseEvents 实现逐像素点击穿透；同时把鼠标位置发成 cursor 事件，
+// 驱动前端倾身 / 看向鼠标 / 悬停唤醒（与 Windows cursorLoop 对齐）。
 func (a *App) darwinPointerLoop() {
 	var lastIgnore = -1 // 只在状态变化时真正调用（跨线程 dispatch 有成本）
+	const sentinel = -1 << 30
+	lastX, lastY := float64(sentinel), float64(sentinel)
+	lastOver := false
 	setIgnore := func(v int) {
 		if v == lastIgnore {
 			return
@@ -92,6 +110,8 @@ func (a *App) darwinPointerLoop() {
 		panel := a.panelOpen
 		dragging := a.dragging
 		init := a.petInit
+		hit := a.hitBox
+		px, py, ps := a.petX, a.petY, a.petScale
 		boxes := append([]RegionBox(nil), a.regionBoxes...)
 		hold := time.Now().Before(a.panelHold) || time.Now().Before(a.regionHold)
 		a.mu.Unlock()
@@ -99,28 +119,31 @@ func (a *App) darwinPointerLoop() {
 		if hidden || fsHidden {
 			// 窗口不可见时不用管；恢复显示后状态会重新判定。
 			lastIgnore = -1
+			lastX, lastY = float64(sentinel), float64(sentinel)
+			lastOver = false
 			continue
 		}
+
+		var mx, my C.double
+		if C.dafeiyu_darwin_cursor_pos(&mx, &my) == 0 {
+			continue
+		}
+		x, y := float64(mx), float64(my)
+		over := cursorOver(hit, boxes, px, py, ps, init, x, y)
+		if x != lastX || y != lastY || over != lastOver {
+			lastX, lastY, lastOver = x, y, over
+			a.emit("cursor", map[string]interface{}{"x": x, "y": y, "over": over})
+		}
+		a.mu.Lock()
+		a.interact = over || panel || dragging
+		a.mu.Unlock()
+
 		// 面板 / 拖拽 / 动作突变保持期：整窗可交互，避免面板被穿透点不到。
 		if panel || dragging || hold || !init || len(boxes) == 0 {
 			setIgnore(0)
 			continue
 		}
-		var mx, my C.double
-		if C.dafeiyu_darwin_mouse_in_window(&mx, &my) == 0 {
-			// 鼠标不在窗口内：直接穿透到下层桌面。
-			setIgnore(1)
-			continue
-		}
-		x, y := float64(mx), float64(my)
-		hit := false
-		for _, b := range boxes {
-			if x >= b.X && x <= b.X+b.W && y >= b.Y && y <= b.Y+b.H {
-				hit = true
-				break
-			}
-		}
-		if hit {
+		if over {
 			setIgnore(0)
 		} else {
 			setIgnore(1)
@@ -132,7 +155,46 @@ func (a *App) darwinPointerLoop() {
 func probeLinuxFullscreen() fullscreenProbe   { return fullscreenProbe{} }
 func (a *App) linuxSuppressFullscreenLocked() {}
 
-// applyInteractive / applyFocusable 在 macOS 上暂无对应实现（窗口焦点行为由
-// ignoresMouseEvents 轮询控制，设置面板输入依赖 Wails 默认窗口行为）。
-func (a *App) applyInteractive()      {}
-func (a *App) applyFocusable(on bool) {}
+// applyInteractive 在 macOS 上没有额外的整窗交互开关（穿透由 ignoresMouseEvents 轮询控制；
+// 面板/拖拽期间 pointerLoop 直接整窗可交互）。
+func (a *App) applyInteractive() {}
+
+// applyFocusable：设置面板打开时激活应用并让宠物窗口成为 key window，关闭后撤销 key 状态
+// （对应 Windows 的 WS_EX_NOACTIVATE 切换）。
+func (a *App) applyFocusable(on bool) {
+	if a.ctx == nil {
+		return
+	}
+	v := C.int(0)
+	if on {
+		v = C.int(1)
+	}
+	C.dafeiyu_darwin_set_focusable(v)
+}
+
+// selfHealWindow 周期性兜底：恢复置顶层级/跨空间行为/透明属性，窗口意外消失时重新 orderFront。
+func (a *App) selfHealWindow() bool {
+	a.mu.Lock()
+	ok := a.shown && !a.hidden && !a.fsHidden && !a.quitting
+	a.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if C.dafeiyu_darwin_heal_window(1) == 0 {
+		return false
+	}
+	crashLog("self-heal", "darwin window attrs/visibility restored")
+	a.applyDarwinTransparent()
+	return true
+}
+
+// 调试桥：移动/点击真实光标（全局物理坐标，左上角原点）。
+func setCursorPhysical(x, y int) {
+	C.dafeiyu_darwin_warp_cursor(C.double(x), C.double(y))
+}
+
+func mouseClick(button string) {
+	cs := C.CString(button)
+	defer C.free(unsafe.Pointer(cs))
+	C.dafeiyu_darwin_mouse_click(cs)
+}

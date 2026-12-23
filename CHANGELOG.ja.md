@@ -22,11 +22,23 @@ macOS / Linux 版を開発中です。本バージョンはまだリリースし
 -   **自動更新（Linux / macOS）**：AppImage / deb / dmg をプラットフォームごとに照合。AppImage 実行中はダウンロード後に自分自身をアトミックに置き換えて再起動し、deb / dmg は OS の既定アプリで開きます
 -   **出会った日の補完（Linux / macOS）**：`stat` でディレクトリ作成日時を取得（Linux で birth time が無い場合は change time にフォールバック）。既存インストールの更新で「1 日目」に戻りません
 
+-   **クロスプラットフォーム配布と自動更新（フル版 + Lite）**：リリースワークフローを Windows / macOS / Linux の並列ビルドに変更。macOS は universal（x86_64 + arm64）dmg、Linux は ubuntu-22.04（glibc 2.35）でビルドし、全プラットフォームに更新署名公開鍵を注入して SHA256SUMS を統一生成・署名します。macOS / Linux ともフル版と Lite 版を提供し、macOS dmg には ad-hoc 署名検証を追加
+-   **マウス追従（macOS / Linux）**：macOS のポーリングと Linux の `XQueryPointer` が `cursor` イベントを送出し、傾き・マウス注視・スプライト視線・ホバー復帰が 3 プラットフォームで揃いました
+-   **ワークエリアと高 DPI（macOS / Linux）**：macOS は `NSScreen.visibleFrame`、Linux は EWMH struts でタスクバー / Dock / パネルを除き、GDK のスケール倍率でウィンドウ形状と XShape 命中領域を換算します
+-   **トレイのペット別メニュー（macOS / Linux）**：生存中の各ペット（キャラクター名付き）を一覧し個別に表示/非表示を切替。複数起動時は終了項目が「このペットを閉じる」に変わります
+-   **macOS のシステム言語とフォント**：`AppleLanguages` を読み、Finder から起動した中国語 / 日本語システムが英語既定にならないようにしました。非 Windows のフォントプリセットは PingFang / Kaiti / Noto などにマッピング
+-   **ウィンドウ自己修復とデバッグブリッジ**：macOS は NSWindow のレベル / スペース挙動 / 可視性を定期復旧し、Linux は keep_above を再表明して未マップのウィンドウを復元。デバッグブリッジの `/cursor` `/click` が macOS / Linux でも動作
+-   **Linux の認証情報と依存関係**：deb の依存に `libsecret-tools`、`zenity | kdialog` を追加。キーチェーン不可時は設定ディレクトリの 0600 `master.key` に降格（API Key を平文保存しません）。zenity/kdialog が無い場合は `xmessage` で確認ダイアログを表示
+
 ### 修正
 
 -   **マルチモニター（Windows / macOS / Linux）**：Linux はモニター名を安定した key として使用（旧連番 key からの移行にも対応）し、`*` 主表示マーカーと負のオフセットを正しく解析。macOS / Linux は同サイズの画面切替やモニター取り外し後に原点を含む完全なジオメトリでウィンドウを再配置。Windows は DPI の異なる画面へ移動する際、対象モニターの DPI を即座に使ってクランプし、`GetDpiForWindow` の遅延による古い値を回避。モニター列挙コールバックを再利用し、長時間稼働でのコールバック枠の枯渇を防止
 -   **Linux の動画再生**：Linux フロントエンドはアニメーションを fetch して blob URL にしてから `<video>` に渡す（WebKitGTK GStreamer が `wails://` 独自スキームを拒否する問題を回避）。`.deb` の依存に `gstreamer1.0-plugins-bad` を追加し、VP9 の alpha チャンネルを保持
 -   **CI**：macOS ビルドをネイティブ x86_64 の `macos-15-intel` runner に変更して arm64 runner の待ちキャンセルを回避し、キャッシュミス時は静的な ffmpeg（libvpx-vp9 含む）を使用
+-   **低電力モードの再起動**：非 Windows の `RestartApp` をプラットフォーム実装に変更（Linux / macOS は独立した再起動ヘルパーが同じスロットで起動し直します）。ハードコードされた `cmd.exe` による再起動失敗を修正。macOS には GPU 合成を無効化する公開 API がないため設定を非表示にし、省電力モードを使用します
+-   **一緒に起動するアプリ（macOS / Linux）**：Windows の `.exe` / `.lnk` だけでなく、`.app` バンドル、実行ファイル、`.desktop`、通常ファイルをプラットフォームごとに許可
+-   **macOS のフォーカスと表示**：起動 / トレイ表示はネイティブ `orderFront` を使いアプリを activate しません。設定を開いたときだけ activate して key window にし、閉じると解除します
+-   **CI とテスト**：クロスプラットフォームワークフローに macOS / Linux の `go test` とフロントエンド型検査 / 単体テストを追加。macOS は universal ビルド、Linux は ubuntu-22.04 でビルドし、いずれも Lite 版を同梱
 
 ### 検証
 
@@ -34,9 +46,12 @@ macOS / Linux 版を開発中です。本バージョンはまだリリースし
 -   複数起動の実機確認：2 匹・2 スロット・トレイは 1 つだけ、IPC の主副判定が正しく、メイン終了後にトレイが引き継がれることを確認
 -   Linux の全 `go test` が成功。Windows 専用テストにはビルドタグを付け、他プラットフォームで誤ってコンパイルしないようにしました
 
-### 今後対応
+### 既知の制限
 
--   macOS のピクセル単位クリック透過（Linux の入力領域方式はまだ NSWindow に接続しておらず、ウィンドウ全体がクリック可能）。macOS の操作は実機または仮想マシンでの確認が必要です
+-   Wayland ネイティブセッションは引き続きベストエフォート（クリック透過・マルチモニター選択・全画面回避は X11 / XWayland に依存し、Wayland では警告を出して続行を許可します）
+-   macOS の WKWebView には GPU 合成を無効化する公開 API がないため「低電力モード」の切替はありません（省電力モードは利用可能）。WebKit 子プロセスのメモリはシステム管理で、WebView2 のように能動的にワーキングセットを回収できません
+-   macOS は現在も Developer ID 署名・公証なし（ad-hoc 署名のみ）で、初回起動は右クリック → 開くが必要です。自動更新は dmg をダウンロードしてシステムに渡す方式で、サイレント置換は行いません
+-   AppImage は GTK / WebKitGTK / GStreamer / xprop / xrandr を同梱しないため、ホスト側に必要なランタイムが必要です（deb は依存を宣言済み）
 
 ## [1.5.6] - 2026-12-14
 

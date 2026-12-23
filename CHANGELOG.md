@@ -22,11 +22,23 @@
 -   **自动更新（Linux / macOS）**：按平台匹配 AppImage / deb / dmg 资产；以 AppImage 运行时下载完成后原子替换自身并自动重新拉起，deb / dmg 交给系统默认程序打开
 -   **相遇日回填（Linux / macOS）**：用 `stat` 读取目录创建时间（Linux 不支持 birth time 时退回 change time），老安装升级不再从「第 1 天」重新计
 
+-   **跨平台发布与自动更新（完整版 + Lite）**：发布工作流改为 Windows / macOS / Linux 三端并行构建，macOS 产出 universal（x86_64 + arm64）dmg，Linux 在 ubuntu-22.04（glibc 2.35）构建，全部平台注入更新签名公钥并统一生成/签名 SHA256SUMS；macOS / Linux 均提供完整版与 Lite 版；macOS dmg 增加 ad-hoc 签名校验
+-   **鼠标跟随（macOS / Linux）**：macOS 轮询与 Linux `XQueryPointer` 都会发出 `cursor` 事件，桌宠倾身、看向鼠标、图集视线与悬停唤醒在三端一致
+-   **工作区与高 DPI（macOS / Linux）**：macOS 使用 `NSScreen.visibleFrame`，Linux 用 EWMH struts 扣除任务栏 / Dock / 面板，并按 GDK 缩放倍率换算窗口几何与 XShape 命中区域
+-   **托盘逐只宠物（macOS / Linux）**：菜单列出每只存活桌宠（含形象名），可单独切换显示/隐藏，多开时退出项变为「关闭这只」
+-   **macOS 系统语言与平台字体**：读取 `AppleLanguages`，从 Finder 启动的中文 / 日文系统不再默认英文；非 Windows 的字体预设映射到 PingFang / Kaiti / Noto 等系统字体
+-   **窗口自愈与调试桥**：macOS 定期恢复 NSWindow 层级 / 跨空间行为 / 可见性，Linux 定期重申 keep_above 并恢复被取消映射的窗口；调试桥 `/cursor` `/click` 在 macOS / Linux 可用
+-   **Linux 凭据与依赖**：deb 依赖补充 `libsecret-tools`、`zenity | kdialog`；钥匙串不可用时降级为配置目录下 0600 的 `master.key`（不再明文保存 API Key）；无 zenity/kdialog 时用 `xmessage` 弹确认框
+
 ### 修复
 
 -   **多显示器（Windows / macOS / Linux）**：Linux 改用显示器名作为稳定 key（兼容旧版序号 key 迁移），正确解析 `*` 主屏标记与负偏移坐标；macOS / Linux 切换同尺寸显示器或拔屏后按完整几何（含原点）重新铺窗；Windows 跨缩放屏切换直接用目标屏 DPI 夹取，避免 `GetDpiForWindow` 迟滞拿到旧值；显示器枚举回调改为复用，避免长期运行耗尽回调槽位
 -   **Linux 视频播放**：Linux 前端把动画素材 fetch 成 blob URL 再交给 `<video>`（绕开 WebKitGTK GStreamer 不认 `wails://` 自定义协议），`.deb` 依赖补充 `gstreamer1.0-plugins-bad` 以保留 VP9 alpha 透明通道
 -   **CI**：macOS 构建改用 `macos-15-intel` 原生 x86_64 runner，避开 arm64 runner 排队被取消；缓存未命中时改用静态 ffmpeg（含 libvpx-vp9）
+-   **低功耗模式重启**：非 Windows 的 `RestartApp` 改为平台实现（Linux / macOS 通过独立重启器按原槽位拉起），修复此前硬编码 `cmd.exe` 导致的重启失败；macOS 没有关闭 GPU 合成的公开接口，设置页隐藏该开关并改用省电模式
+-   **一起启动的应用（macOS / Linux）**：按平台允许 `.app` 包、可执行文件、`.desktop` 或普通文件，不再只认 Windows 的 `.exe` / `.lnk`
+-   **macOS 焦点与显示**：启动 / 托盘显示改用原生 `orderFront`（不 activate 抢焦点），设置面板打开时才激活并成为 key window，关闭后撤销
+-   **CI 与测试**：跨平台工作流补充 macOS / Linux 的 `go test` 与前端类型检查 / 单元测试；macOS 构建改为 universal，Linux 改用 ubuntu-22.04 并同时构建 Lite 版
 
 ### 验证
 
@@ -34,9 +46,12 @@
 -   多开实机验证：两只实例、两个槽位、仅一个托盘、IPC 主副识别正确、主实例退出后托盘由副实例接管
 -   Linux 全量 `go test` 通过；Windows 专用测试文件补了构建标签，避免在非 Windows 上误编译
 
-### 仍待补齐
+### 已知限制
 
--   macOS 的逐像素点击穿透（当前同 Linux 的输入区域实现尚未接入 NSWindow，整窗可点）；macOS 交互行为仍需真机或虚拟机复核
+-   Wayland 原生会话仍只保证降级运行（点击穿透、多屏选择、全屏避让依赖 X11 / XWayland；Wayland 下会提示并允许继续）
+-   macOS 使用 WKWebView，没有关闭 GPU 合成的公开接口，因此不提供「低功耗模式」开关（保留省电模式）；WebKit 子进程的内存由系统管理，无法像 WebView2 一样主动回收工作集
+-   macOS 仍未做 Developer ID 签名与公证（当前为 ad-hoc 签名），首次打开需右键 → 打开；自动更新为下载 dmg 后交给系统打开，不做静默替换
+-   AppImage 不打包 GTK / WebKitGTK / GStreamer / xprop / xrandr 等系统组件，需要宿主已安装对应运行库（deb 已声明依赖）
 
 ## [1.5.6] - 2026-12-14
 

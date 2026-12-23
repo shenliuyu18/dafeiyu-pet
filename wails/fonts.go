@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"unicode"
 
@@ -25,10 +26,15 @@ func (a *App) fontsDir() string {
 }
 
 func pickFontFile(ctx context.Context, title, fontLabel, allLabel string) (string, error) {
+	// Windows 支持分号分隔的多后缀过滤；GTK / NSOpenPanel 不识别分号列表，非 Windows 用通配。
+	pattern := "*.ttf;*.otf;*.woff;*.woff2"
+	if goruntime.GOOS != "windows" {
+		pattern = "*"
+	}
 	return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{
 		Title: title,
 		Filters: []runtime.FileFilter{
-			{DisplayName: fontLabel, Pattern: "*.ttf;*.otf;*.woff;*.woff2"},
+			{DisplayName: fontLabel, Pattern: pattern},
 			{DisplayName: allLabel, Pattern: "*.*"},
 		},
 	})

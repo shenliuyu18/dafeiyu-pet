@@ -206,7 +206,12 @@ func runRestoreSession() {
 }
 
 func runResumeRestartHelper() {
-	time.Sleep(4 * time.Second)
+	// 休眠唤醒重启要等旧实例彻底退出（4 秒）；低功耗切换等用户操作后的重启 1.2 秒足够。
+	if hasArg("--restart-helper") {
+		time.Sleep(1200 * time.Millisecond)
+	} else {
+		time.Sleep(4 * time.Second)
+	}
 	exe := selfLaunchPath()
 	if exe == "" {
 		crashLog("power", "读取重启目标失败")
@@ -232,7 +237,7 @@ func runResumeRestartHelper() {
 	}
 }
 
-// ---------------- 原生提示框（macOS osascript / Linux zenity 或 kdialog） ----------------
+// ---------------- 原生提示框（macOS osascript / Linux zenity、kdialog 或 xmessage） ----------------
 
 func nativeDialogAvailable() bool {
 	switch goruntime.GOOS {
@@ -240,11 +245,12 @@ func nativeDialogAvailable() bool {
 		_, err := exec.LookPath("osascript")
 		return err == nil
 	default:
-		if _, err := exec.LookPath("zenity"); err == nil {
-			return true
+		for _, tool := range []string{"zenity", "kdialog", "xmessage"} {
+			if _, err := exec.LookPath(tool); err == nil {
+				return true
+			}
 		}
-		_, err := exec.LookPath("kdialog")
-		return err == nil
+		return false
 	}
 }
 
@@ -263,6 +269,11 @@ func infoBox(text string) {
 		}
 	} else if _, err := exec.LookPath("kdialog"); err == nil {
 		if exec.Command("kdialog", "--title", appName(), "--msgbox", text).Run() == nil {
+			return
+		}
+	} else if _, err := exec.LookPath("xmessage"); err == nil {
+		// deb 的 x11-utils 自带 xmessage；zenity/kdialog 缺失时用它兜底。
+		if exec.Command("xmessage", "-center", "-title", appName(), text).Run() == nil {
 			return
 		}
 	}
@@ -292,6 +303,19 @@ func confirmBox(text string) bool {
 	}
 	if _, err := exec.LookPath("kdialog"); err == nil {
 		err := exec.Command("kdialog", "--title", appName(), "--yesno", text).Run()
+		if err == nil {
+			return true
+		}
+		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+			return false
+		}
+		crashLog("confirm", text)
+		return true
+	}
+	if _, err := exec.LookPath("xmessage"); err == nil {
+		// xmessage 的退出码等于被点按钮的值：0=确定，1=取消。
+		err := exec.Command("xmessage", "-center", "-title", appName(),
+			"-buttons", "取消:1,确定:0", text).Run()
 		if err == nil {
 			return true
 		}

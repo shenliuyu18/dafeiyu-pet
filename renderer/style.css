@@ -47,6 +47,40 @@ html[data-font="custom"] {
   --font-ui: "UserFont", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
 }
 
+/* 非 Windows：预设名称保留（雅黑/等线/楷体/宋体），实际落到 macOS / Linux 的系统字体，
+   避免所有预设都退化成同一个 sans-serif。 */
+html[data-os="darwin"][data-font="yahei"] {
+  --font-ui: "PingFang SC", "Hiragino Sans GB", "Heiti SC", system-ui, sans-serif;
+}
+
+html[data-os="darwin"][data-font="dengxian"] {
+  --font-ui: "Hiragino Sans GB", "PingFang SC", "STHeiti", system-ui, sans-serif;
+}
+
+html[data-os="darwin"][data-font="kaiti"] {
+  --font-ui: "Kaiti SC", "STKaiti", "KaiTi", "PingFang SC", system-ui, sans-serif;
+}
+
+html[data-os="darwin"][data-font="simsun"] {
+  --font-ui: "Songti SC", "STSong", "SimSun", "PingFang SC", system-ui, serif;
+}
+
+html[data-os="linux"][data-font="yahei"] {
+  --font-ui: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei", sans-serif;
+}
+
+html[data-os="linux"][data-font="dengxian"] {
+  --font-ui: "Source Han Sans SC", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "Noto Sans SC", sans-serif;
+}
+
+html[data-os="linux"][data-font="kaiti"] {
+  --font-ui: "AR PL UKai CN", "AR PL KaitiM GB", "Noto Serif CJK SC", "FandolKai", serif;
+}
+
+html[data-os="linux"][data-font="simsun"] {
+  --font-ui: "Noto Serif CJK SC", "Source Han Serif SC", "AR PL UMing CN", "Noto Serif SC", serif;
+}
+
 html,
 body {
   margin: 0;

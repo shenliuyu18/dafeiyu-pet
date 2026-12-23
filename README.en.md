@@ -40,6 +40,15 @@ Backup download: [Lanzou Cloud drive](https://wwaql.lanzouu.com/b01i5xmkri) (pas
 
 > **Current version: 1.5.6** (2026-12-14). Adds "Days together": the app remembers the day you first met, shows "Day N together" in the status bubble and Settings → About, greets you the first time you pet it each day, and builds a streak when you keep visiting on consecutive days. Launching the app again still adds another pet, with per-pet character, position and Pomodoro and shared language and ledger settings.
 
+### macOS / Linux (in development)
+
+The macOS / Linux builds for 1.6.0 are still in development; artifacts are available from the [Cross-platform build](https://github.com/shenliuyu18/dafeiyu-pet/actions/workflows/cross-platform.yml) workflow or tag releases:
+
+- **macOS**: `dafeiyu-pet_<version>_universal.dmg` (Full) and `dafeiyu-pet-lite_<version>_universal.dmg` (Lite). They are ad-hoc signed but not notarized: on first launch use right-click → Open to pass Gatekeeper. Runs natively on Apple Silicon and Intel.
+- **Linux (X11)**: `dafeiyu-pet_<version>_amd64.deb`, `dafeiyu-pet_<version>_amd64.AppImage` and their `-lite` variants. The deb declares GTK3 / WebKitGTK 4.1 / GStreamer `plugins-bad` / `x11-utils` / `x11-xserver-utils` / `libnotify-bin` / `libsecret-tools` / `zenity | kdialog`; the AppImage does not bundle these system libraries and needs `libwebkit2gtk-4.1-0`, `gstreamer1.0-plugins-bad`, `xprop`, `xrandr`, `notify-send`, etc. on the host.
+- Native Wayland sessions are best-effort only (click-through, monitor selection and fullscreen avoidance rely on X11 / XWayland); the app warns once at startup. X11 or XWayland is recommended.
+- The macOS "low power mode" (GPU off) toggle is unavailable because WKWebView exposes no public API to disable GPU compositing; use Power Saver instead.
+
 ### Full or Lite?
 
 | | Full | Lite |

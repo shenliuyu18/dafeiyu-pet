@@ -4,7 +4,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +36,30 @@ func TestSecretRoundTrip(t *testing.T) {
 	enc2, _ := dpapiProtect(plain)
 	if bytes.Equal(enc, enc2) {
 		t.Fatalf("两次加密结果相同，nonce 未随机化")
+	}
+}
+
+// TestFallbackMasterKeyFile 验证钥匙串不可用时的 0600 本地密钥文件降级可往返读写。
+func TestFallbackMasterKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	raw := bytes.Repeat([]byte{7}, 32)
+	b64 := base64.StdEncoding.EncodeToString(raw)
+	if err := writeFallbackMasterKey(b64); err != nil {
+		t.Fatalf("writeFallbackMasterKey: %v", err)
+	}
+	p := secretFallbackPath()
+	if !strings.HasPrefix(filepath.Clean(p), filepath.Clean(dir)+string(filepath.Separator)) {
+		t.Fatalf("fallback path should live inside config dir: %q", p)
+	}
+	if info, err := os.Stat(p); err != nil {
+		t.Fatalf("stat fallback key: %v", err)
+	} else if info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("fallback key permissions too open: %v", info.Mode().Perm())
+	}
+	got, ok := readFallbackMasterKey()
+	if !ok || !bytes.Equal(got, raw) {
+		t.Fatalf("readFallbackMasterKey = %v, %v; want original key", got, ok)
 	}
 }

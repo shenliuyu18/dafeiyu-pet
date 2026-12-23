@@ -40,6 +40,9 @@ func assetMatchesVariant(name string, lite bool) bool {
 
 func defaultUpdateAssetName() string {
 	if goruntime.GOOS == "darwin" {
+		if isLite() {
+			return "dafeiyu-pet-lite_universal.dmg"
+		}
 		return "dafeiyu-pet_universal.dmg"
 	}
 	if isLite() {

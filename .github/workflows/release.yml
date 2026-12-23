@@ -1,6 +1,6 @@
 name: Release
 
-# 打 tag（如 v1.4.8）即自动出完整版 + Lite 版安装包并创建 Release。
+# 打 tag（如 v1.4.8）即自动构建 Windows / macOS / Linux（完整版 + Lite）并创建 Release。
 # 版本号请先改 package.json，再打同名 tag；tag 与 package.json 不一致会直接失败。
 on:
   push:
@@ -15,16 +15,17 @@ on:
 permissions:
   contents: write
 
+env:
+  # 素材脚本会打印中文文件名，CI 的 Python 默认 cp1252 会抛 UnicodeEncodeError
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: '1'
+  # 签名私钥只在 publish job 注入；公钥在各构建步骤注入产物（自动更新校验信任根）。
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
-  release:
-    name: 构建并发布
+  windows:
+    name: Windows 构建
     runs-on: windows-latest
-    env:
-      # 素材脚本会打印中文文件名，CI 的 Python 默认 cp1252 会抛 UnicodeEncodeError
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: '1'
-      # 签名私钥/公钥不再放在 job 级 env：只在需要的步骤内注入，缩小暴露面。
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,8 +98,6 @@ jobs:
           Write-Host "更新签名配置已就绪"
 
       - name: 构建完整版
-        env:
-          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
         run: npm run build
 
       # Lite 依赖 ffmpeg 的 VP9 编码，环境差异会导致失败；
@@ -106,8 +105,6 @@ jobs:
       - name: 构建 Lite 版
         id: lite
         continue-on-error: true
-        env:
-          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
         run: npm run build:lite
 
       - name: Lite 构建结果
@@ -121,12 +118,243 @@ jobs:
         shell: pwsh
         run: Get-ChildItem dist | Format-Table Name, Length
 
-      - name: 生成校验和
-        shell: pwsh
+      - name: 上传 Windows 安装包
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/*-setup.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS 构建
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: wails/go.mod
+          cache-dependency-path: wails/go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: 安装前端依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 安装 Wails CLI
         run: |
-          Get-ChildItem dist/*-setup.exe | ForEach-Object {
-            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Set-Content -Encoding utf8NoBOM dist/SHA256SUMS.txt
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 安装 Python 依赖（Lite 素材压缩）
+        run: python3 -m pip install --upgrade pip pillow
+
+      - name: 缓存 Lite 压缩素材
+        id: cache-lite-assets
+        uses: actions/cache@v4
+        with:
+          path: assets-lite
+          key: lite-assets-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py') }}
+      - name: 缓存 macOS 透明素材（完整版）
+        id: cache-anims-mac
+        uses: actions/cache@v4
+        with:
+          path: assets/anims-mac
+          key: anims-mac-v1-${{ hashFiles('assets/anims/**', 'tools/pipeline/encode_hevc_alpha.sh', 'tools/pipeline/hevc_alpha_encoder.swift') }}
+          restore-keys: |
+            anims-mac-v1-
+      - name: 缓存 macOS 透明素材（Lite）
+        id: cache-anims-mac-lite
+        uses: actions/cache@v4
+        with:
+          path: assets-lite/anims-mac
+          key: anims-mac-lite-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py', 'tools/pipeline/encode_hevc_alpha.sh', 'tools/pipeline/hevc_alpha_encoder.swift') }}
+      - name: 确认 ffmpeg 可用
+        if: steps.cache-anims-mac.outputs.cache-hit != 'true' || steps.cache-anims-mac-lite.outputs.cache-hit != 'true' || steps.cache-lite-assets.outputs.cache-hit != 'true'
+        run: |
+          ffmpeg_bin="$(command -v ffmpeg || true)"
+          if [ -z "$ffmpeg_bin" ]; then
+            case "$(uname -m)" in
+              arm64) asset=ffmpeg-darwin-arm64.gz ;;
+              x86_64) asset=ffmpeg-darwin-x64.gz ;;
+              *) echo "unsupported arch: $(uname -m)"; exit 1 ;;
+            esac
+            mkdir -p "$RUNNER_TEMP/mac-ffmpeg"
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/$asset" \
+              | gunzip > "$RUNNER_TEMP/mac-ffmpeg/ffmpeg"
+            chmod +x "$RUNNER_TEMP/mac-ffmpeg/ffmpeg"
+            ffmpeg_bin="$RUNNER_TEMP/mac-ffmpeg/ffmpeg"
+            echo "$RUNNER_TEMP/mac-ffmpeg" >> "$GITHUB_PATH"
+            echo "FFMPEG_BIN=$ffmpeg_bin" >> "$GITHUB_ENV"
+          fi
+          "$ffmpeg_bin" -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
+      - name: 生成 Lite 压缩素材
+        if: steps.cache-lite-assets.outputs.cache-hit != 'true'
+        run: python3 tools/build-lite-assets.py
+      - name: 生成 macOS 透明素材（完整版）
+        if: steps.cache-anims-mac.outputs.cache-hit != 'true'
+        run: |
+          zsh tools/pipeline/encode_hevc_alpha.sh assets/anims assets/anims-mac
+          node -e "
+            const fs = require('fs');
+            const dir = 'assets/anims-mac';
+            const names = fs.readdirSync(dir).filter((f) => f.endsWith('.mov')).map((f) => f.slice(0, -4)).sort();
+            fs.writeFileSync(dir + '/manifest.json', JSON.stringify(names));
+            console.log('macOS 透明素材:', names.length, '个');
+          "
+      - name: 生成 macOS 透明素材（Lite）
+        if: steps.cache-anims-mac-lite.outputs.cache-hit != 'true'
+        env:
+          HEVC_WIDTH: '480'
+          HEVC_HEIGHT: '270'
+          HEVC_FPS: '24'
+        run: |
+          zsh tools/pipeline/encode_hevc_alpha.sh assets-lite/anims assets-lite/anims-mac
+          node -e "
+            const fs = require('fs');
+            const dir = 'assets-lite/anims-mac';
+            const names = fs.readdirSync(dir).filter((f) => f.endsWith('.mov')).map((f) => f.slice(0, -4)).sort();
+            fs.writeFileSync(dir + '/manifest.json', JSON.stringify(names));
+            console.log('macOS Lite 透明素材:', names.length, '个');
+          "
+
+      - name: 构建 macOS 应用（完整版，universal）
+        run: node tools/wails-build-platform.js --platform=mac --arch=universal
+        env:
+          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
+      - name: 打包 dmg（完整版）
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          bash tools/package-dmg.sh wails/build/bin/dafeiyu-pet.app "$VERSION" full
+      - name: 构建 macOS 应用（Lite，universal）
+        run: node tools/wails-build-platform.js --platform=mac --arch=universal --lite
+        env:
+          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
+      - name: 打包 dmg（Lite）
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          bash tools/package-dmg.sh wails/build/bin/dafeiyu-pet-lite.app "$VERSION" lite
+
+      - name: 上传 macOS 安装包
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Linux 构建
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: 安装 GTK / WebKit / 打包依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-3-dev libwebkit2gtk-4.1-dev build-essential pkg-config ffmpeg python3-pil
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: wails/go.mod
+          cache-dependency-path: wails/go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: 安装前端依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 安装 Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 缓存 Lite 压缩素材
+        id: cache-lite-assets
+        uses: actions/cache@v4
+        with:
+          path: assets-lite
+          key: lite-assets-v1-${{ hashFiles('assets/**', 'tools/build-lite-assets.py') }}
+      - name: 生成 Lite 压缩素材
+        if: steps.cache-lite-assets.outputs.cache-hit != 'true'
+        run: python3 tools/build-lite-assets.py
+
+      - name: 构建 Linux 可执行文件（完整版）
+        run: node tools/wails-build-platform.js --platform=linux --arch=amd64
+        env:
+          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
+      - name: 打包 .deb 与 AppImage（完整版）
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          bash tools/package-linux.sh wails/build/bin/dafeiyu-pet "$VERSION" full
+          bash tools/package-appimage.sh wails/build/bin/dafeiyu-pet "$VERSION" full
+      - name: 构建 Linux 可执行文件（Lite）
+        run: node tools/wails-build-platform.js --platform=linux --arch=amd64 --lite
+        env:
+          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
+      - name: 打包 .deb 与 AppImage（Lite）
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          bash tools/package-linux.sh wails/build/bin/dafeiyu-pet-lite "$VERSION" lite
+          bash tools/package-appimage.sh wails/build/bin/dafeiyu-pet-lite "$VERSION" lite
+
+      - name: 上传 Linux 安装包
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+          if-no-files-found: error
+
+  publish:
+    name: 发布到 GitHub Release
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: 下载全部构建物
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+          pattern: release-*
+
+      - name: 列出产物
+        run: ls -lh dist
+
+      - name: 检查更新签名配置
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PUBKEY: ${{ secrets.UPDATE_SIGNING_PUBKEY }}
+        run: |
+          test -n "$UPDATE_SIGNING_KEY" || { echo "缺少 UPDATE_SIGNING_KEY"; exit 1; }
+          test -n "$UPDATE_SIGNING_PUBKEY" || { echo "缺少 UPDATE_SIGNING_PUBKEY"; exit 1; }
+
+      - name: 生成校验和
+        run: |
+          cd dist
+          find . -maxdepth 1 -type f \( -name '*-setup.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -printf '%f\n' \
+            | sort | while IFS= read -r f; do sha256sum "$f"; done > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: 签名校验清单（必需）
         env:
@@ -140,6 +368,9 @@ jobs:
           name: ${{ env.TAG }}
           files: |
             dist/*-setup.exe
+            dist/*.dmg
+            dist/*.deb
+            dist/*.AppImage
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.txt.sig
           generate_release_notes: true

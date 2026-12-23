@@ -9,6 +9,7 @@
 
 import concurrent.futures
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,19 +48,31 @@ def run(cmd, **kw):
 
 
 def probe(path):
-    r = run([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-show_entries", "stream_tags=ALPHA_MODE", "-of", "default=noprint_wrappers=1", path,
-    ])
-    text = r.stdout.decode("utf-8", "ignore")
+    """返回 (duration秒, 是否带 alpha)。优先 ffprobe；macOS 静态 ffmpeg 不含 ffprobe 时退回 ffmpeg -i。"""
+    try:
+        r = run([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-show_entries", "stream_tags=ALPHA_MODE", "-of", "default=noprint_wrappers=1", path,
+        ])
+        text = r.stdout.decode("utf-8", "ignore")
+        dur = 0.0
+        for line in text.splitlines():
+            if line.startswith("duration="):
+                try:
+                    dur = float(line.split("=", 1)[1])
+                except ValueError:
+                    pass
+        return dur, "ALPHA_MODE=1" in text
+    except FileNotFoundError:
+        pass
+    r = run(["ffmpeg", "-hide_banner", "-i", path])
+    text = r.stderr.decode("utf-8", "ignore")
     dur = 0.0
-    for line in text.splitlines():
-        if line.startswith("duration="):
-            try:
-                dur = float(line.split("=", 1)[1])
-            except ValueError:
-                pass
-    return dur, "ALPHA_MODE=1" in text
+    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", text)
+    if m:
+        dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    alpha = re.search(r"ALPHA_MODE\s*[:=]\s*1\b", text) is not None
+    return dur, alpha
 
 
 def fresh(src, dst):

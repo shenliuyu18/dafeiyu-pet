@@ -176,7 +176,7 @@ func main() {
 	dbg.SetMemoryLimit(384 << 20)
 	isolatedMode = hasArg("--isolated")
 	doubleVideoFlag = hasArg("--double-video")
-	if hasArg("--resume-restart-helper") {
+	if hasArg("--resume-restart-helper") || hasArg("--restart-helper") {
 		runResumeRestartHelper()
 		return
 	}
@@ -611,26 +611,18 @@ func (a *App) getBool(key string, def bool) bool {
 
 func (a *App) ledgerOn() bool { return a.getBool("ledger", true) }
 
-// launchAppValueOK 只允许 .exe / .lnk，拒绝 UNC、过长路径与脚本文件。
+// launchAppValueOK / launchAppTargetOK / launchAppPath 按平台实现：
+// Windows 只允许 .exe/.lnk（见 launchapp_windows.go），macOS/Linux 放开为绝对路径的
+// 应用程序（.app 包、可执行文件或 .desktop，见 launchapp_other.go）。
 // 保存设置时不要求文件已存在（导入的设置可能在另一台机器上才有效）。
-func launchAppValueOK(p string) bool {
-	if p == "" {
-		return true
-	}
-	if len(p) > 1024 || strings.HasPrefix(p, `\\`) {
-		return false
-	}
-	ext := strings.ToLower(filepath.Ext(p))
-	return ext == ".exe" || ext == ".lnk"
-}
 
-// launchAppRunnable 在真正启动前再确认文件存在且为常规文件。
+// launchAppRunnable 在真正启动前再确认目标存在且符合平台允许的类型。
 func launchAppRunnable(p string) bool {
 	if p == "" || !launchAppValueOK(p) {
 		return false
 	}
 	st, err := os.Stat(p)
-	return err == nil && st.Mode().IsRegular()
+	return err == nil && launchAppTargetOK(p, st)
 }
 
 func (a *App) launchLinkedApp() {
@@ -638,9 +630,7 @@ func (a *App) launchLinkedApp() {
 	if !launchAppRunnable(p) {
 		return
 	}
-	// 用 ShellExecuteW 打开：按文件关联处理 .exe/.lnk，不经过 cmd 解析，
-	// 路径里的空格、&、% 不会被当成命令分隔符或变量展开。
-	if err := shellOpenPath(p); err != nil {
+	if err := launchAppPath(p); err != nil {
 		crashLog("launch-app", err.Error())
 	}
 }

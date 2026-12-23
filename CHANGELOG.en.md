@@ -22,11 +22,23 @@ macOS / Linux support is in development; this version is not released yet and th
 -   **Auto-update (Linux / macOS)**: matches AppImage / deb / dmg assets per platform; when running as AppImage it atomically replaces itself and relaunches after the download, while deb / dmg are opened with the system handler
 -   **Meeting-day backfill (Linux / macOS)**: reads the directory creation time via `stat` (falls back to change time when Linux has no birth time), so upgrading an existing install no longer restarts the count at "day 1"
 
+-   **Cross-platform releases and auto-update (Full + Lite)**: the release workflow now builds Windows / macOS / Linux in parallel; macOS produces a universal (x86_64 + arm64) dmg, Linux builds on ubuntu-22.04 (glibc 2.35), and every platform injects the update signing public key and shares one signed SHA256SUMS manifest. Both macOS and Linux ship Full and Lite editions, and macOS dmg packaging adds an ad-hoc signature check
+-   **Cursor tracking (macOS / Linux)**: macOS polling and Linux `XQueryPointer` now emit `cursor` events, so leaning, looking at the cursor and hover wake-up match Windows on all three platforms
+-   **Work area and HiDPI (macOS / Linux)**: macOS uses `NSScreen.visibleFrame`; Linux subtracts EWMH panel struts and converts window geometry and XShape hit regions by the GDK scale factor
+-   **Per-pet tray entries (macOS / Linux)**: the tray lists every live pet (with character name) so each can be toggled individually; with multiple pets the exit item becomes "Close this pet"
+-   **macOS system language and platform fonts**: reads `AppleLanguages` so Chinese / Japanese systems launched from Finder no longer default to English; font presets map to PingFang / Kaiti / Noto system fonts on non-Windows platforms
+-   **Window self-heal and debug bridge**: macOS periodically restores NSWindow level / collection behavior / visibility; Linux re-asserts keep-above and remaps an unexpectedly unmapped window; debug bridge `/cursor` and `/click` now work on macOS / Linux
+-   **Linux secrets and dependencies**: deb depends on `libsecret-tools` and `zenity | kdialog`; when the keychain is unavailable a 0600 `master.key` file in the config directory is used (API keys are no longer stored in plaintext); confirmation dialogs fall back to `xmessage`
+
 ### Fixed
 
 -   **Multi-monitor (Windows / macOS / Linux)**: Linux now uses the monitor name as a stable key (with legacy numeric-key migration), parses the `*` primary marker and negative offsets; macOS / Linux re-lay the window on the full geometry (including origin) after same-size screen changes or unplugging; Windows clamps with the target monitor's DPI immediately when crossing DPI scales, avoiding the stale value from `GetDpiForWindow`; the monitor enumeration callback is now reused to avoid exhausting callback slots over long runs
 -   **Linux video playback**: the Linux front-end fetches animations into blob URLs before feeding `<video>` (working around WebKitGTK GStreamer rejecting the `wails://` custom scheme); the `.deb` now depends on `gstreamer1.0-plugins-bad` to keep the VP9 alpha channel
 -   **CI**: the macOS build uses a native x86_64 `macos-15-intel` runner to avoid arm64 queue cancellations, and falls back to a static ffmpeg (with libvpx-vp9) on cache misses
+-   **Low-power restart**: non-Windows `RestartApp` now uses a platform implementation (a detached restarter relaunches the same slot on Linux / macOS), fixing the hard-coded `cmd.exe` failure; macOS has no public API to disable WKWebView GPU compositing, so the setting is hidden there and Power Saver remains available
+-   **Launch-with-pet app (macOS / Linux)**: accepts `.app` bundles, executables, `.desktop` files and regular files per platform instead of only Windows `.exe` / `.lnk`
+-   **macOS focus and showing**: launch / tray showing uses native `orderFront` without activating the app; opening Settings activates and makes the window key, and closing it resigns key status
+-   **CI and tests**: the cross-platform workflow now runs `go test` and frontend typecheck / unit tests on macOS and Linux; macOS builds universal and Linux builds on ubuntu-22.04, both include Lite editions
 
 ### Verified
 
@@ -34,9 +46,12 @@ macOS / Linux support is in development; this version is not released yet and th
 -   Multi-instance check: two instances, two slots, a single tray, correct leader/follower over IPC, and tray handover after the leader quits
 -   Full Linux `go test` passes; Windows-only test files are now build-tagged so they are not compiled on other platforms
 
-### Still to come
+### Known limitations
 
--   Per-pixel click-through on macOS (the input-region approach used on Linux is not yet wired into NSWindow, so the whole window is clickable); macOS interaction still needs a real machine or VM check
+-   Native Wayland sessions remain best-effort (click-through, monitor selection and fullscreen avoidance rely on X11 / XWayland; the app warns once and lets you continue)
+-   WKWebView exposes no public API to disable GPU compositing, so macOS has no low-power GPU toggle (Power Saver remains); WebKit child-process memory is managed by the system and cannot be trimmed on demand like WebView2
+-   macOS is still not Developer ID-signed or notarized (ad-hoc signature only), so the first launch needs right-click → Open; auto-update downloads the dmg and hands it to the system instead of silent replacement
+-   The AppImage does not bundle GTK / WebKitGTK / GStreamer / xprop / xrandr; the host must provide them (the deb declares its dependencies)
 
 ## [1.5.6] - 2026-12-14
 

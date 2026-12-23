@@ -29,6 +29,10 @@ video_quality=${HEVC_VIDEO_QUALITY:-0.50}
 alpha_quality=${HEVC_ALPHA_QUALITY:-0.50}
 keyframe_interval=${HEVC_KEYFRAME_INTERVAL:-48}
 average_bitrate_kbps=${HEVC_AVG_BITRATE_KBPS:-0}
+# 输出尺寸/帧率：完整版 640x360@24；Lite 版素材为 480x270@24，构建时用环境变量覆盖。
+hevc_width=${HEVC_WIDTH:-640}
+hevc_height=${HEVC_HEIGHT:-360}
+hevc_fps=${HEVC_FPS:-24}
 
 # ---- 参数：素材目录 / 输出目录 ----
 # 兼容两种素材布局：直接给目录，或相对 main-repo/（流水线 clone 主仓库后）
@@ -112,10 +116,12 @@ for source_file in "${webm_files[@]}"; do
     -c:v libvpx-vp9 \
     -i "$source_file" \
     -an \
+    -vf "scale=${hevc_width}:${hevc_height}:flags=lanczos" \
+    -r "$hevc_fps" \
     -f rawvideo \
     -pix_fmt bgra \
     pipe:1 \
-    | "$encoder_bin" "$temp_output" 640 360 24 "$video_quality" "$alpha_quality" "$keyframe_interval" "$average_bitrate_kbps"
+    | "$encoder_bin" "$temp_output" "$hevc_width" "$hevc_height" "$hevc_fps" "$video_quality" "$alpha_quality" "$keyframe_interval" "$average_bitrate_kbps"
   mv -f "$temp_output" "$output_file"
   temp_output=''
   (( converted += 1 ))

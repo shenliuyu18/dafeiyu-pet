@@ -20,7 +20,7 @@ install -m 0755 "$BIN" "$ROOT/usr/bin/$NAME"
 cat > "$ROOT/usr/share/applications/$NAME.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=大肥鱼桌宠
+Name=$( [ "$VAR" = "lite" ] && echo "大肥鱼桌宠 Lite" || echo "大肥鱼桌宠" )
 Comment=会吃白饭、会摸鱼、会记账的桌面伙伴
 Exec=$NAME
 Icon=$NAME
@@ -39,7 +39,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: shenliuyu <shenliuyu18@users.noreply.github.com>
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0, gstreamer1.0-plugins-bad, x11-utils, x11-xserver-utils, libnotify-bin
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0, gstreamer1.0-plugins-bad, x11-utils, x11-xserver-utils, libnotify-bin, libsecret-tools, zenity | kdialog
 Description: 大肥鱼桌宠 (desktop pet)
  A blue fish desktop companion built with Wails + WebKitGTK.
 EOF

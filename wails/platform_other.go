@@ -170,9 +170,13 @@ func (a *App) hideWindow() {
 	a.mu.Lock()
 	a.hidden = true
 	a.mu.Unlock()
-	if a.ctx != nil {
-		runtime.WindowHide(a.ctx)
+	if a.ctx == nil {
+		return
 	}
+	if goruntime.GOOS == "darwin" && darwinHideWindowNative() {
+		return
+	}
+	runtime.WindowHide(a.ctx)
 }
 
 func (a *App) windowVisible() bool {
@@ -182,6 +186,10 @@ func (a *App) windowVisible() bool {
 }
 
 func (a *App) showPetWindow(forced bool) {
+	// 单元测试（未启动 Wails）没有 ctx：不触碰原生窗口/主线程 dispatch。
+	if a.ctx == nil {
+		return
+	}
 	// macOS / Linux：启动/显示时前台已是全屏应用 → 先不露头，置 fsHidden 等退出全屏后再显示。
 	// 这样和 Windows 语义一致（见 win32.go showPetWindowLocked 的 suppress 分支）。
 	if a.fullscreenEnabled() {
@@ -207,10 +215,14 @@ func (a *App) showPetWindow(forced bool) {
 	a.hidden = false
 	a.shown = true
 	a.mu.Unlock()
-	// macOS 只有在「从全屏隐藏恢复」时才走 darwinSetPetVisible（g_petWindow 已缓存，
-	// 且不能 activate 抢焦点）；启动/手动显示走 Wails 的 WindowShow —— 它直接用
-	// Wails 自己的 mainWindow，窗口隐藏（StartHidden）时也能正确显示出来。
-	if a.ctx != nil {
+	// macOS 显示一律走原生 orderFront（不 activate，不抢前台焦点，与 Windows
+	// SW_SHOWNOACTIVATE 对齐）；只在找不到窗口时退回 Wails 的 WindowShow。
+	// Linux 的 GTK WindowShow 不主动抢焦点，保持 Wails 默认实现。
+	shownNative := false
+	if goruntime.GOOS == "darwin" {
+		shownNative = darwinShowWindowNoActivate()
+	}
+	if !shownNative && a.ctx != nil {
 		runtime.WindowShow(a.ctx)
 	}
 	// 显示后立即按当前/兜底命中盒设置 X11 输入区域，避免透明区抢鼠标；
@@ -335,8 +347,13 @@ func (a *App) fillWorkArea() {
 func (a *App) applyGeom(g monitorGeom) {
 	runtime.WindowSetPosition(a.ctx, g.x, g.y)
 	runtime.WindowSetSize(a.ctx, g.w, g.h)
+	scale := platformDisplayScale()
+	if scale <= 0 {
+		scale = 1
+	}
 	a.mu.Lock()
 	a.workArea = RECT{Left: int32(g.x), Top: int32(g.y), Right: int32(g.x + g.w), Bottom: int32(g.y + g.h)}
+	a.dpi = scale // Linux 为 GTK 逻辑缩放（GDK_SCALE），XShape 需要把 CSS 命中盒换算成物理像素
 	a.mu.Unlock()
 }
 
@@ -366,8 +383,10 @@ func (a *App) moveToGeom(g monitorGeom) {
 	})
 }
 
-// cursorLoop 与 Windows 对齐：每隔 2 秒核对当前显示器尺寸，分辨率/显示器变更后重铺工作区。
+// cursorLoop 与 Windows 对齐：每隔 2 秒核对当前显示器尺寸，分辨率/显示器变更后重铺工作区；
+// 顺带做窗口自愈巡检（置顶/可见性），并启动平台鼠标跟踪协程（cursor 事件）。
 func (a *App) cursorLoop() {
+	a.startCursorEvents()
 	for {
 		time.Sleep(2 * time.Second)
 		a.mu.Lock()
@@ -380,6 +399,9 @@ func (a *App) cursorLoop() {
 		}
 		if ctx == nil {
 			continue
+		}
+		if a.selfHealWindow() {
+			a.updateWindowRegion(true)
 		}
 		if geos := platformMonitorGeom(); len(geos) > 0 {
 			target, _ := chooseMonitorGeom(geos, a.getString("monitor", ""))
@@ -415,7 +437,8 @@ func (a *App) cursorLoop() {
 }
 
 // maybeTrimWebviewMemory 非 Windows 无对应实现：WebKit 的渲染/解码在独立子进程里，
-// 系统没有公开接口从外部回收其工作集；Go 堆会由 releaseMemory 的 FreeOSMemory 回收。
+// 系统没有公开接口从外部回收其工作集（WKWebView / WebKitGTK 均无公开 trim API）；
+// Go 堆会由 releaseMemory 的 FreeOSMemory 回收。
 func (a *App) maybeTrimWebviewMemory() {}
 
 func trimWebviewWorkingSets() (int64, int64) { return 0, 0 }
@@ -481,18 +504,18 @@ const (
 
 func applyAccentPolicy(h uintptr, state, flags, gradient uint32) bool { return false }
 
-func setCursorPhysical(x, y int) {}
-
-func mouseClick(button string) {}
-
 func (a *App) DebugState() map[string]interface{} {
 	a.mu.Lock()
 	out := map[string]interface{}{
-		"platform":    "unix",
+		"platform":    goruntime.GOOS,
 		"slot":        instanceSlot,
 		"visible":     !a.hidden,
 		"regionBoxes": a.regionBoxes,
 		"hitBox":      a.hitBox,
+		"dpi":         a.dpi,
+		"workArea":    a.workArea,
+		"fsHidden":    a.fsHidden,
+		"panelOpen":   a.panelOpen,
 	}
 	a.mu.Unlock()
 	if info := platformWindowInfo(); info != "" {
@@ -524,10 +547,24 @@ func (a *App) toggleVisible() {
 }
 
 // 全屏避让在平台文件里实现：Linux/X11 见 fullscreen_linux.go，macOS 见 fullscreen_darwin.go。
+// 窗口自愈 selfHealWindow 见 region_darwin.go（原生 NSWindow 巡检）与 region_linux.go。
 
-func (a *App) selfHealWindow() bool { return false }
-
-func (a *App) ReportVisualStall(kind, detail string) { crashLog("visual-"+kind, detail) }
+// ReportVisualStall 非 Windows 没有 DWM cloak / 窗口样式可查；记录现场供诊断包定位，
+// 前端对视频卡帧的自愈逻辑与 Windows 共用。
+func (a *App) ReportVisualStall(kind, detail string) {
+	if kind == "" {
+		kind = "stall"
+	}
+	a.mu.Lock()
+	hidden, fsHidden, panel, drag := a.hidden, a.fsHidden, a.panelOpen, a.dragging
+	wa := a.workArea
+	boxes := len(a.regionBoxes)
+	px, py, ps := a.petX, a.petY, a.petScale
+	a.mu.Unlock()
+	crashLog("visual-"+kind, fmt.Sprintf(
+		"detail=%s hidden=%v fsHidden=%v panel=%v drag=%v work=%d,%d,%d,%d pos=%.0f,%.0f scale=%.2f boxes=%d win=%s",
+		detail, hidden, fsHidden, panel, drag, wa.Left, wa.Top, wa.Right, wa.Bottom, px, py, ps, boxes, platformWindowInfo()))
+}
 
 // ---------------- 开机自启（Linux autostart.desktop / macOS LaunchAgent） ----------------
 

@@ -8,6 +8,11 @@
 int dafeiyu_darwin_make_transparent(void);
 int dafeiyu_darwin_set_ignore_mouse(int ignore);
 int dafeiyu_darwin_mouse_in_window(double *x, double *y);
+int dafeiyu_darwin_cursor_pos(double *x, double *y);
+int dafeiyu_darwin_set_focusable(int on);
+int dafeiyu_darwin_heal_window(int expectVisible);
+int dafeiyu_darwin_warp_cursor(double x, double y);
+int dafeiyu_darwin_mouse_click(const char *button);
 int dafeiyu_darwin_window_info(char *out, int cap);
 // 全屏避让：前台应用是否有窗口铺满整块显示器。只读 bounds / layer / PID，不读窗口标题。
 // 返回写入 out 的 JSON 字节数（0 表示失败）；JSON: {"active":0|1,"signal":"...","class":"...","rect":"x,y,w,h"}

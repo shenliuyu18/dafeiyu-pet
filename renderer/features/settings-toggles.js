@@ -154,6 +154,11 @@ function applyLowPower(on) {
       // 用统一的 syncSettingsUI 重绘所有段控；单调用 syncSegmentButtons 在
       // 某些加载顺序下作用域里拿不到该函数，按钮会停在旧高亮。
       if (typeof syncSettingsUI === 'function') syncSettingsUI();
+      if (r && r.ok === false) {
+        const hint = document.getElementById('lowpower-hint');
+        if (hint && r.error) hint.textContent = r.error;
+        return;
+      }
       if (r && r.restartRequired && typeof askConfirm === 'function') {
         askConfirm({ title: '重启生效', message: '低功耗模式需要重启桌宠才能生效，现在重启吗？' })
           .then((yes) => { if (yes && api.restartApp) api.restartApp(); })

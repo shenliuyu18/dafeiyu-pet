@@ -42,6 +42,15 @@
 
 > **現在のバージョン：1.5.6**（2026-12-14）。「一緒に過ごした日数」を追加：初めて出会った日を記録し、ステータス吹き出しと 設定 → バージョン情報 に「一緒に N 日目」を表示、毎日はじめてなでたときに挨拶し、連続して訪れると連続日数が伸びます。もう一度起動すると従来どおりペットが1匹増え、キャラクター・位置・ポモドーロはペットごと、言語や帳簿の設定は共有です。
 
+### macOS / Linux（開発中）
+
+1.6.0 の macOS / Linux 版は開発中です。ビルド成果物は [Cross-platform build](https://github.com/shenliuyu18/dafeiyu-pet/actions/workflows/cross-platform.yml) または tag の Release で確認できます：
+
+- **macOS**：`dafeiyu-pet_<バージョン>_universal.dmg`（フル版）と `dafeiyu-pet-lite_<バージョン>_universal.dmg`（Lite 版）。現在は ad-hoc 署名のみで公証未対応のため、初回起動は右クリック →「開く」で Gatekeeper を通過してください。Apple Silicon と Intel の両方でネイティブ動作します。
+- **Linux（X11）**：`dafeiyu-pet_<バージョン>_amd64.deb`、`dafeiyu-pet_<バージョン>_amd64.AppImage` と各 `-lite` 版。deb には GTK3 / WebKitGTK 4.1 / GStreamer `plugins-bad` / `x11-utils` / `x11-xserver-utils` / `libnotify-bin` / `libsecret-tools` / `zenity | kdialog` の依存を宣言しています。AppImage はこれらのシステムライブラリを同梱しないため、ホストに `libwebkit2gtk-4.1-0`、`gstreamer1.0-plugins-bad`、`xprop`、`xrandr`、`notify-send` などが必要です。
+- Wayland ネイティブセッションはベストエフォート動作です（クリック透過・マルチモニター選択・全画面回避は X11 / XWayland に依存）。初回起動時に警告を表示するので、X11 または XWayland での利用を推奨します。
+- macOS では WKWebView に GPU 合成を無効化する公開 API がないため「低電力モード」は利用できません。省電力モードをご利用ください。
+
 ### フル版か Lite か？
 
 | | フル版 | Lite 版 |

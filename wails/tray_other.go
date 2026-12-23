@@ -30,6 +30,8 @@ var (
 	trayHideAll    *systray.MenuItem
 	trayQuitAll    *systray.MenuItem
 	trayExitItem   *systray.MenuItem
+	// 与 Windows 托盘对齐：逐只宠物列表（显示形象名，点击切换该只显示/隐藏）。
+	trayPetItems [maxInstances]*systray.MenuItem
 )
 
 // startTray 启动系统托盘。RunWithExternalLoop 只注册、不接管主循环，
@@ -55,6 +57,13 @@ func (a *App) onTrayReady() {
 	systray.SetTooltip(a.t("大肥鱼桌宠", "Dafeiyu Pet", "大肥魚ペット"))
 
 	trayShowItem = systray.AddMenuItem(a.trayShowLabel(), a.t("显示或隐藏桌宠", "Show or hide the pet", "ペットの表示/非表示"))
+	for i := 0; i < maxInstances; i++ {
+		slot := i + 1
+		it := systray.AddMenuItem(fmt.Sprintf(a.t("🐟  宠物 %d", "🐟  Pet %d", "🐟  ペット %d"), slot), a.t("显示或隐藏这只桌宠", "Show or hide this pet", "このペットの表示/非表示"))
+		trayPetItems[i] = it
+		it.Hide()
+		go a.trayClickLoop(it, func() { a.trayPetClick(slot) })
+	}
 	trayFeedItem = systray.AddMenuItem(a.t("🍚  投喂", "🍚  Feed", "🍚  ご飯をあげる"), "")
 	trayPomoItem = systray.AddMenuItem(a.trayPomoLabel(), "")
 	trayPickItem = systray.AddMenuItem(a.t("🎬  选个动作…", "🎬  Pick an action…", "🎬  アクションを選ぶ…"), "")
@@ -122,6 +131,16 @@ func (a *App) onTrayReady() {
 	a.trayRefresh()
 }
 
+func (a *App) trayPetClick(slot int) {
+	if slot == instanceSlot {
+		a.toggleVisible()
+		return
+	}
+	if _, err := callInstance(slot, "toggle", nil); err != nil {
+		crashLog("tray", fmt.Sprintf("toggle pet %d failed: %v", slot, err))
+	}
+}
+
 func (a *App) trayClickLoop(item *systray.MenuItem, fn func()) {
 	if item == nil {
 		return
@@ -160,7 +179,33 @@ func (a *App) trayRefresh() {
 			trayPomoItem.SetTooltip("")
 		}
 	}
-	multi := instanceCount() > 1
+	// 逐只宠物列表：与 Windows 托盘一致（显示所有存活槽位，标注这只与形象名）。
+	slots := aliveSlots()
+	alive := map[int]bool{}
+	for _, s := range slots {
+		alive[s] = true
+	}
+	for i := 0; i < maxInstances; i++ {
+		it := trayPetItems[i]
+		if it == nil {
+			continue
+		}
+		slot := i + 1
+		if !alive[slot] {
+			it.Hide()
+			continue
+		}
+		label := fmt.Sprintf(a.t("🐟  宠物 %d", "🐟  Pet %d", "🐟  ペット %d"), slot)
+		if slot == instanceSlot {
+			label += a.t("（这只）", " (this)", "（これ）")
+		}
+		if name := characterNameOf(slot); name != "" {
+			label += " · " + name
+		}
+		it.SetTitle(label)
+		it.Show()
+	}
+	multi := len(slots) > 1
 	for _, it := range []*systray.MenuItem{traySpawnItem, trayShowAll, trayHideAll, trayQuitAll} {
 		if it == nil {
 			continue
@@ -169,6 +214,13 @@ func (a *App) trayRefresh() {
 			it.Show()
 		} else {
 			it.Hide()
+		}
+	}
+	if trayExitItem != nil {
+		if multi {
+			trayExitItem.SetTitle(a.t("关闭这只", "Close this pet", "このペットを閉じる"))
+		} else {
+			trayExitItem.SetTitle(a.t("退出", "Exit", "終了"))
 		}
 	}
 	if trayLedgerItem != nil {

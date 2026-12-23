@@ -13,6 +13,7 @@
 #include <dispatch/dispatch.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "region_darwin.h"
 
 static void dafeiyu_run_on_main(void (^blk)(void)) {
@@ -67,19 +68,28 @@ static NSWindow *dafeiyu_main_window(void) {
         g_petWindow = w;
         return w;
     }
-    // Wails 的窗口不一定成为 main/key（置顶无焦点窗口常见），遍历所有窗口，
-    // 取可见的、尺寸最大的候选（主窗口 800×600 或铺满屏幕）。
+    // Wails 的窗口不一定成为 main/key（置顶无焦点窗口常见）；StartHidden 启动时窗口
+    // 甚至尚未可见。先找可见且面积最大的候选，找不到再退而求其次接受隐藏窗口
+    // （状态栏项与菜单弹窗已被 dafeiyu_is_pet_candidate 排除）。
     NSWindow *best = nil;
     CGFloat bestArea = 0;
+    NSWindow *hiddenBest = nil;
+    CGFloat hiddenArea = 0;
     for (NSWindow *cand in [NSApp windows]) {
-        if (![cand isVisible] || !dafeiyu_is_pet_candidate(cand)) continue;
+        if (!dafeiyu_is_pet_candidate(cand)) continue;
         NSRect f = [cand frame];
         CGFloat area = f.size.width * f.size.height;
-        if (area > bestArea) {
-            bestArea = area;
-            best = cand;
+        if ([cand isVisible]) {
+            if (area > bestArea) {
+                bestArea = area;
+                best = cand;
+            }
+        } else if (area > hiddenArea) {
+            hiddenArea = area;
+            hiddenBest = cand;
         }
     }
+    if (best == nil) best = hiddenBest;
     if (best != nil) g_petWindow = best;
     return best;
 }
@@ -150,6 +160,110 @@ int dafeiyu_darwin_mouse_in_window(double *x, double *y) {
     if (x) *x = cx;
     if (y) *y = cy;
     return inside;
+}
+
+// 读鼠标在宠物窗口内的 CSS 坐标（左上角原点，单位=点），不要求鼠标在窗口范围内。
+// 用于鼠标跟随 / 倾身 / 看向鼠标 / 悬停唤醒（对应 Windows cursorLoop 的 cursor 事件）。
+int dafeiyu_darwin_cursor_pos(double *x, double *y) {
+    __block int ok = 0;
+    __block double cx = 0, cy = 0;
+    dafeiyu_run_on_main(^{
+        NSWindow *win = dafeiyu_main_window();
+        if (!win) return;
+        NSPoint m = [NSEvent mouseLocation];
+        NSRect f = [win frame];
+        cx = m.x - f.origin.x;
+        cy = f.size.height - (m.y - f.origin.y);
+        ok = 1;
+    });
+    if (x) *x = cx;
+    if (y) *y = cy;
+    return ok;
+}
+
+// 设置面板需要键盘输入时激活并成为 key window（对应 Windows applyFocusable(true)）；
+// 关闭面板后只撤销 key 状态，不隐藏窗口、不激活其它应用。
+int dafeiyu_darwin_set_focusable(int on) {
+    dafeiyu_run_on_main(^{
+        NSWindow *win = dafeiyu_main_window();
+        if (!win) return;
+        if (on) {
+            [NSApp activateIgnoringOtherApps:YES];
+            [win makeKeyAndOrderFront:nil];
+        } else if ([win isKeyWindow]) {
+            [win resignKeyWindow];
+        }
+    });
+    return 0;
+}
+
+// 兜底巡检：窗口被系统/其它程序改回非置顶、丢失跨空间行为或不透明时恢复；
+// expectVisible=1 且窗口消失时重新 orderFront（不激活应用）。
+int dafeiyu_darwin_heal_window(int expectVisible) {
+    __block int fixed = 0;
+    dafeiyu_run_on_main(^{
+        NSWindow *win = dafeiyu_main_window();
+        if (!win) return;
+        NSWindowCollectionBehavior want =
+            (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle);
+        if ([win level] != NSFloatingWindowLevel) {
+            [win setLevel:NSFloatingWindowLevel];
+            fixed = 1;
+        }
+        if (([win collectionBehavior] & want) != want) {
+            [win setCollectionBehavior:([win collectionBehavior] | want)];
+            fixed = 1;
+        }
+        if ([win isOpaque]) {
+            [win setOpaque:NO];
+            [win setBackgroundColor:[NSColor clearColor]];
+            fixed = 1;
+        }
+        if (expectVisible && ![win isVisible]) {
+            [win orderFront:nil];
+            fixed = 1;
+        }
+    });
+    return fixed;
+}
+
+// 调试桥：移动真实光标（全局坐标，左上角原点）。
+int dafeiyu_darwin_warp_cursor(double x, double y) {
+    CGWarpMouseCursorPosition(CGPointMake(x, y));
+    CGAssociateMouseAndMouseCursorPosition(true);
+    return 0;
+}
+
+// 调试桥：在当前位置模拟鼠标点击（left / right / middle）。
+int dafeiyu_darwin_mouse_click(const char *button) {
+    CGMouseButton b = kCGMouseButtonLeft;
+    CGEventType downType = kCGEventLeftMouseDown;
+    CGEventType upType = kCGEventLeftMouseUp;
+    if (button && strcmp(button, "right") == 0) {
+        b = kCGMouseButtonRight;
+        downType = kCGEventRightMouseDown;
+        upType = kCGEventRightMouseUp;
+    } else if (button && strcmp(button, "middle") == 0) {
+        b = kCGMouseButtonCenter;
+        downType = kCGEventOtherMouseDown;
+        upType = kCGEventOtherMouseUp;
+    }
+    CGEventRef cur = CGEventCreate(NULL);
+    if (!cur) return -1;
+    CGPoint loc = CGEventGetLocation(cur);
+    CFRelease(cur);
+    CGEventRef down = CGEventCreateMouseEvent(NULL, downType, loc, b);
+    if (down) {
+        CGEventPost(kCGHIDEventTap, down);
+        CFRelease(down);
+    }
+    usleep(30000);
+    CGEventRef up = CGEventCreateMouseEvent(NULL, upType, loc, b);
+    if (up) {
+        CGEventPost(kCGHIDEventTap, up);
+        CFRelease(up);
+    }
+    return 0;
 }
 
 // 诊断：把主窗口的关键属性拼成 JSON 返回（调用方须提供足够大的 buffer）。

@@ -44,6 +44,15 @@
 
 > **当前版本：1.5.6**（2026-12-14）。新增「陪伴天数」：记下你们第一次相遇的日期，状态气泡与设置 → 关于里显示「我们一起的第 N 天」，每天第一次摸它时会用一句问候，连续多天来看它还会累计连续陪伴天数。重复启动仍可再养一只，多只形象、位置与番茄钟独立，语言与账本等设置共享。
 
+### macOS / Linux（开发中）
+
+1.6.0 的 macOS / Linux 版本仍在开发中，构建产物见 [Cross-platform build](https://github.com/shenliuyu18/dafeiyu-pet/actions/workflows/cross-platform.yml) 或 tag Release：
+
+- **macOS**：`dafeiyu-pet_<版本>_universal.dmg`（完整版）与 `dafeiyu-pet-lite_<版本>_universal.dmg`（Lite）。当前为 ad-hoc 签名、未公证，首次打开需右键 →「打开」绕过 Gatekeeper；Apple Silicon 与 Intel 均可原生运行。
+- **Linux（X11）**：`dafeiyu-pet_<版本>_amd64.deb`、`dafeiyu-pet_<版本>_amd64.AppImage` 及对应的 `-lite` 版本。deb 已声明 GTK3 / WebKitGTK 4.1 / GStreamer `plugins-bad` / `x11-utils` / `x11-xserver-utils` / `libnotify-bin` / `libsecret-tools` / `zenity | kdialog` 依赖；AppImage 不打包这些系统库，需宿主已安装 `libwebkit2gtk-4.1-0`、`gstreamer1.0-plugins-bad`、`xprop`、`xrandr`、`notify-send` 等。
+- Wayland 原生会话仅降级运行（点击穿透、多屏选择、全屏避让依赖 X11 / XWayland），首次启动会提示；建议在 X11 会话或 XWayland 下使用。
+- macOS 的「低功耗模式」不可用（WKWebView 没有关闭 GPU 合成的公开接口），请使用省电模式。
+
 ### 完整版还是 Lite？
 
 | | 完整版 | Lite 版 |

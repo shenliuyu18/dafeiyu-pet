@@ -41,23 +41,41 @@ echo "[package-dmg] staging to ${STAGE}"
 ditto "$APP" "$STAGE/$(basename "$APP")"
 ln -s /Applications "$STAGE/Applications"
 du -sh "$STAGE" || true
+echo "[package-dmg] stage files: $(find "$STAGE" | wc -l | tr -d ' '), broken symlinks:"
+find "$STAGE" -type l ! -exec test -e {} \; -print 2>/dev/null | head -20 || true
 
 mkdir -p "$ROOT/dist"
 DMG="$ROOT/dist/${NAME}_${VER}_universal.dmg"
 rm -f "$DMG"
-# hdiutil 偶发失败（Resource busy 等）：重试 3 次，每次清掉半成品
+# hdiutil 偶发失败（Resource busy 等）：重试；输出落文件，失败时把尾部发 annotation
+# （CI 日志经 API 读取会被截断，annotation 是唯一能定位的通道）。
+HDI_LOG="$(mktemp)"
 for attempt in 1 2 3; do
   echo "[package-dmg] hdiutil create attempt ${attempt}: ${DMG}"
-  if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -format UDZO -verbose "$DMG"; then
+  if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -format UDZO -verbose "$DMG" >"$HDI_LOG" 2>&1; then
+    cat "$HDI_LOG"
     break
   fi
+  cat "$HDI_LOG"
   if [ "$attempt" = 3 ]; then
-    echo "::error title=package-dmg(${VAR})::hdiutil create failed after 3 attempts"
+    tail_msg="$(tail -c 900 "$HDI_LOG" | tr '\n\r' '  ' | sed 's/%/%25/g')"
+    echo "::error title=package-dmg(${VAR})::hdiutil failed: ${tail_msg}"
     df -h / || true
+    # 兜底：换 UDBZ 格式再试一次（UDZO 压缩阶段失败时可绕过）
+    echo "[package-dmg] fallback: hdiutil create -format UDBZ"
+    rm -f "$DMG"
+    if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -format UDBZ "$DMG" >"$HDI_LOG" 2>&1; then
+      cat "$HDI_LOG"
+      break
+    fi
+    cat "$HDI_LOG"
+    tail_msg="$(tail -c 900 "$HDI_LOG" | tr '\n\r' '  ' | sed 's/%/%25/g')"
+    echo "::error title=package-dmg(${VAR})::hdiutil UDBZ fallback failed: ${tail_msg}"
     exit 1
   fi
   rm -f "$DMG"
   sleep 5
 done
+rm -f "$HDI_LOG"
 ls -lh "$DMG"
 df -h / || true

@@ -240,8 +240,29 @@ func (a *App) SetupWindow() {
 	}()
 }
 
+// matchMonitorGeom 严格按 key 查找显示器；legacy 兼容旧版保存的序号 key（Linux 旧实现）。
+func matchMonitorGeom(geos []monitorGeom, key string) (monitorGeom, bool) {
+	if key == "" {
+		return monitorGeom{}, false
+	}
+	for _, g := range geos {
+		if g.key == key {
+			return g, true
+		}
+	}
+	for _, g := range geos {
+		if g.legacy != "" && g.legacy == key {
+			return g, true
+		}
+	}
+	return monitorGeom{}, false
+}
+
 // chooseMonitorGeom 按保存的 key 选择显示器；key 为空或失效时回退主屏。
 func chooseMonitorGeom(geos []monitorGeom, key string) (monitorGeom, bool) {
+	if g, ok := matchMonitorGeom(geos, key); ok {
+		return g, true
+	}
 	var target monitorGeom
 	found := false
 	for _, g := range geos {
@@ -250,17 +271,31 @@ func chooseMonitorGeom(geos []monitorGeom, key string) (monitorGeom, bool) {
 			found = true
 		}
 	}
-	if key != "" {
-		for _, g := range geos {
-			if g.key == key {
-				return g, true
-			}
-		}
-	}
 	if !found && len(geos) > 0 {
 		return geos[0], true
 	}
 	return target, found
+}
+
+// normalizeMonitorSelection 把保存的 key（含旧序号 key）归一化为当前 key；
+// 主屏归一化为 ""（跟随主屏），失效 key 返回 ""。
+func normalizeMonitorSelection(geos []monitorGeom, selected string) string {
+	if selected == "" || len(geos) == 0 {
+		return ""
+	}
+	if g, ok := matchMonitorGeom(geos, selected); ok {
+		if g.main {
+			return ""
+		}
+		return g.key
+	}
+	return ""
+}
+
+// geomDiffers 判断当前工作区与目标显示器几何是否不同（宽高与原点都比，避免同尺寸换屏漏检）。
+func geomDiffers(wa RECT, g monitorGeom) bool {
+	return int32(g.x) != wa.Left || int32(g.y) != wa.Top ||
+		int32(g.w) != wa.Right-wa.Left || int32(g.h) != wa.Bottom-wa.Top
 }
 
 // fillWorkArea 把窗口铺到选中显示器（默认主屏）的工作区。
@@ -346,26 +381,28 @@ func (a *App) cursorLoop() {
 		if ctx == nil {
 			continue
 		}
-		var w, h int
 		if geos := platformMonitorGeom(); len(geos) > 0 {
 			target, _ := chooseMonitorGeom(geos, a.getString("monitor", ""))
-			w, h = target.w, target.h
-		} else {
-			screens, err := runtime.ScreenGetAll(ctx)
-			if err != nil || len(screens) == 0 {
-				continue
+			// 宽高相同但原点不同（同尺寸副屏在左/上方）也必须重铺，否则窗口停在屏外旧坐标。
+			if target.w > 0 && target.h > 0 && geomDiffers(wa, target) {
+				a.moveToGeom(target)
 			}
-			target := screens[0]
-			for i := range screens {
-				if screens[i].IsPrimary {
-					target = screens[i]
-					break
-				}
+			continue
+		}
+		screens, err := runtime.ScreenGetAll(ctx)
+		if err != nil || len(screens) == 0 {
+			continue
+		}
+		target := screens[0]
+		for i := range screens {
+			if screens[i].IsPrimary {
+				target = screens[i]
+				break
 			}
-			w, h = target.Size.Width, target.Size.Height
-			if w <= 0 || h <= 0 {
-				w, h = target.Width, target.Height
-			}
+		}
+		w, h := target.Size.Width, target.Size.Height
+		if w <= 0 || h <= 0 {
+			w, h = target.Width, target.Height
 		}
 		if w <= 0 || h <= 0 {
 			continue
@@ -576,9 +613,9 @@ func (a *App) applyLoginItemAsync() { go a.applyLoginItem() }
 // ---------------- 显示器 ----------------
 
 type monitorGeom struct {
-	key, label string
-	x, y, w, h int
-	main       bool
+	key, legacy, label string
+	x, y, w, h         int
+	main               bool
 }
 
 func (a *App) MonitorList() map[string]interface{} {
@@ -591,6 +628,7 @@ func (a *App) MonitorList() map[string]interface{} {
 
 	monitors := make([]map[string]interface{}, 0, 1)
 	if geos := platformMonitorGeom(); len(geos) > 0 {
+		selected = normalizeMonitorSelection(geos, selected)
 		for _, g := range geos {
 			cur := selected == g.key || (selected == "" && g.main)
 			monitors = append(monitors, map[string]interface{}{
@@ -641,7 +679,13 @@ func (a *App) SetMonitor(key string) map[string]interface{} {
 		return map[string]interface{}{"ok": false, "error": "no context"}
 	}
 	if geos := platformMonitorGeom(); len(geos) > 0 {
-		target, ok := chooseMonitorGeom(geos, key)
+		var target monitorGeom
+		var ok bool
+		if key == "" {
+			target, ok = chooseMonitorGeom(geos, "")
+		} else {
+			target, ok = matchMonitorGeom(geos, key)
+		}
 		if !ok {
 			return map[string]interface{}{"ok": false, "error": t3("找不到这块显示器，可能已断开", "That monitor is not connected", "そのモニターは接続されていません")}
 		}

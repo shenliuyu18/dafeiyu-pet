@@ -101,3 +101,18 @@ func TestDeviceMonikerUnique(t *testing.T) {
 		t.Fatalf("empty device should yield empty key")
 	}
 }
+
+func TestClampPetToWorkAreaUsesTargetScale(t *testing.T) {
+	// 3840×2160 @ 200% 的逻辑工作区是 1920×1080；宠物必须按目标屏 DPI 夹回。
+	wa := RECT{Left: 0, Top: 0, Right: 3840, Bottom: 2160}
+	a := &App{petX: 5000, petY: 5000, petScale: 1}
+	a.clampPetToWorkAreaLocked(wa, 2.0)
+	if a.petX != 1840 || a.petY != 1000 {
+		t.Fatalf("clamp at 200%% = (%.0f,%.0f), want (1840,1000)", a.petX, a.petY)
+	}
+	a.petX, a.petY = -50, -10
+	a.clampPetToWorkAreaLocked(wa, 2.0)
+	if a.petX != 0 || a.petY != 0 {
+		t.Fatalf("negative coords should clamp to 0, got (%.0f,%.0f)", a.petX, a.petY)
+	}
+}

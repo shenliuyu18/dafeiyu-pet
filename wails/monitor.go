@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -42,10 +43,6 @@ var procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 var shcore = windows.NewLazySystemDLL("shcore.dll")
 
 var procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
-
-type monitorEnumCtx struct {
-	out []monitorEnumEntry
-}
 
 // MONITORINFOEXW：带设备名，用于在镜像/同坐标场景下生成唯一 key。
 type monitorInfoExW struct {
@@ -101,55 +98,73 @@ func itoa(n int) string {
 	return string(buf[i:])
 }
 
+// monitorEnumState 保存 EnumDisplayMonitors 回调的输出。
+// syscall.NewCallback 的回调槽位进程内固定且不可释放，而 cursorLoop 每 2 秒都会
+// 枚举一次显示器；回调必须只创建一次，否则长时间运行会耗尽槽位导致崩溃。
+var (
+	enumMonitorMu     sync.Mutex
+	enumMonitorOut    []monitorEnumEntry
+	enumMonitorActive bool
+)
+
+var enumMonitorCb = syscall.NewCallback(func(hMon uintptr, hdc uintptr, rect uintptr, data uintptr) uintptr {
+	if !enumMonitorActive {
+		return 1
+	}
+	ex := monitorInfoExW{CbSize: uint32(unsafe.Sizeof(monitorInfoExW{}))}
+	if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&ex))); ok == 0 {
+		return 1
+	}
+	mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{})), RcMonitor: ex.RcMonitor, RcWork: ex.RcWork, DwFlags: ex.DwFlags}
+	device := syscall.UTF16ToString(ex.SzDevice[:])
+	key := deviceMoniker(device)
+	if mi.DwFlags&monitorinfofPrimary != 0 {
+		key = "primary"
+	}
+	dpi := 96
+	if procGetDpiForMonitor.Find() == nil {
+		var dx, dy uint32
+		const mdtEffectiveDPI = 0
+		if hr, _, _ := procGetDpiForMonitor.Call(hMon, mdtEffectiveDPI, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); hr == 0 && dx > 0 {
+			dpi = int(dx)
+		}
+	}
+	idx := len(enumMonitorOut)
+	enumMonitorOut = append(enumMonitorOut, monitorEnumEntry{
+		Key:       key,
+		LegacyKey: monikerOf(mi, idx),
+		Device:    device,
+		Label:     labelOf(mi, idx),
+		X:         mi.RcMonitor.Left,
+		Y:         mi.RcMonitor.Top,
+		W:         mi.RcMonitor.Right - mi.RcMonitor.Left,
+		H:         mi.RcMonitor.Bottom - mi.RcMonitor.Top,
+		Work:      mi.RcWork,
+		DPI:       dpi,
+		Main:      mi.DwFlags&monitorinfofPrimary != 0,
+	})
+	return 1
+})
+
 // listMonitors 枚举所有显示器（含工作区与 DPI），供设置页渲染下拉。
 func listMonitors() []monitorEnumEntry {
-	ctx := &monitorEnumCtx{}
-	cb := syscall.NewCallback(func(hMon uintptr, hdc uintptr, rect uintptr, data uintptr) uintptr {
-		ex := monitorInfoExW{CbSize: uint32(unsafe.Sizeof(monitorInfoExW{}))}
-		if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&ex))); ok == 0 {
-			return 1
+	enumMonitorMu.Lock()
+	defer enumMonitorMu.Unlock()
+	enumMonitorOut = enumMonitorOut[:0]
+	enumMonitorActive = true
+	procEnumDisplayMonitors.Call(0, 0, enumMonitorCb, 0)
+	enumMonitorActive = false
+	out := append([]monitorEnumEntry(nil), enumMonitorOut...)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Main != out[j].Main {
+			return out[i].Main
 		}
-		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{})), RcMonitor: ex.RcMonitor, RcWork: ex.RcWork, DwFlags: ex.DwFlags}
-		device := syscall.UTF16ToString(ex.SzDevice[:])
-		key := deviceMoniker(device)
-		if mi.DwFlags&monitorinfofPrimary != 0 {
-			key = "primary"
+		if out[i].X != out[j].X {
+			return out[i].X < out[j].X
 		}
-		dpi := 96
-		if procGetDpiForMonitor.Find() == nil {
-			var dx, dy uint32
-			const mdtEffectiveDPI = 0
-			if hr, _, _ := procGetDpiForMonitor.Call(hMon, mdtEffectiveDPI, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); hr == 0 && dx > 0 {
-				dpi = int(dx)
-			}
-		}
-		idx := len(ctx.out)
-		ctx.out = append(ctx.out, monitorEnumEntry{
-			Key:       key,
-			LegacyKey: monikerOf(mi, idx),
-			Device:    device,
-			Label:     labelOf(mi, idx),
-			X:         mi.RcMonitor.Left,
-			Y:         mi.RcMonitor.Top,
-			W:         mi.RcMonitor.Right - mi.RcMonitor.Left,
-			H:         mi.RcMonitor.Bottom - mi.RcMonitor.Top,
-			Work:      mi.RcWork,
-			DPI:       dpi,
-			Main:      mi.DwFlags&monitorinfofPrimary != 0,
-		})
-		return 1
+		return out[i].Y < out[j].Y
 	})
-	procEnumDisplayMonitors.Call(0, 0, cb, 0)
-	sort.SliceStable(ctx.out, func(i, j int) bool {
-		if ctx.out[i].Main != ctx.out[j].Main {
-			return ctx.out[i].Main
-		}
-		if ctx.out[i].X != ctx.out[j].X {
-			return ctx.out[i].X < ctx.out[j].X
-		}
-		return ctx.out[i].Y < ctx.out[j].Y
-	})
-	return ctx.out
+	return out
 }
 
 // monitorByKey 按保存的标识找显示器；找不到（拔掉了）返回 nil。
@@ -240,7 +255,7 @@ func (a *App) SetMonitor(key string) map[string]interface{} {
 	}
 	a.set("monitor", saved)
 	a.saveState()
-	a.moveToMonitor(target.Work)
+	a.moveToMonitor(target.Work, target.DPI)
 	return map[string]interface{}{"ok": true, "monitor": saved}
 }
 
@@ -254,27 +269,33 @@ func (a *App) selectedWorkArea() RECT {
 	return getWorkArea()
 }
 
-// moveToMonitor 把窗口铺到目标工作区，并把宠物坐标夹进新工作区。
-func (a *App) moveToMonitor(wa RECT) {
-	a.windowOpMu.Lock()
-	defer a.windowOpMu.Unlock()
-	a.mu.Lock()
-	h := a.hwnd
-	a.workArea = wa
-	a.mu.Unlock()
-
-	if h != 0 {
-		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top),
-			uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate)
+// selectedMonitorDPI 返回选中屏的 DPI；拿不到时退回窗口当前 DPI。
+// 窗口跨缩放屏后 GetDpiForWindow 可能滞后，直接读目标屏 DPI 可避免拿到旧值。
+func (a *App) selectedMonitorDPI(h uintptr) float64 {
+	mons := monitorEntries()
+	if key := a.getString("monitor", ""); key != "" {
+		for _, m := range mons {
+			if (m.Key == key || m.LegacyKey == key) && m.DPI > 0 {
+				return float64(m.DPI) / 96.0
+			}
+		}
 	}
-	// 目标屏 DPI 可能和原屏不同：位置已经切过去后重新取一次，
-	// 再按新 DPI 把宠物夹回工作区，避免跨缩放屏时坐标越界。
-	scale := 1.0
+	for _, m := range mons {
+		if m.Main && m.DPI > 0 {
+			return float64(m.DPI) / 96.0
+		}
+	}
 	if dpi := getDPI(h); dpi > 0 {
-		scale = float64(dpi) / 96.0
+		return float64(dpi) / 96.0
 	}
-	a.mu.Lock()
-	a.dpi = scale
+	return 1
+}
+
+// clampPetToWorkAreaLocked 按给定 DPI 缩放把宠物坐标夹回工作区。
+func (a *App) clampPetToWorkAreaLocked(wa RECT, scale float64) {
+	if scale <= 0 {
+		scale = 1
+	}
 	ww := float64(wa.Right-wa.Left) / scale
 	wh := float64(wa.Bottom-wa.Top) / scale
 	ps := a.petScale
@@ -290,8 +311,35 @@ func (a *App) moveToMonitor(wa RECT) {
 	if a.petY < 0 {
 		a.petY = 0
 	}
+}
+
+// moveToMonitor 把窗口铺到目标工作区，并把宠物坐标夹进新工作区。
+// targetDPI 来自目标显示器的 GetDpiForMonitor；窗口还没搬过去时 getDPI(h) 拿到的
+// 仍是原屏 DPI，所以优先用 targetDPI，避免首帧按旧 DPI 夹取。
+func (a *App) moveToMonitor(wa RECT, targetDPI int) {
+	a.windowOpMu.Lock()
+	defer a.windowOpMu.Unlock()
+	a.mu.Lock()
+	h := a.hwnd
+	a.workArea = wa
+	a.mu.Unlock()
+
+	scale := 1.0
+	if targetDPI > 0 {
+		scale = float64(targetDPI) / 96.0
+	} else if dpi := getDPI(h); dpi > 0 {
+		scale = float64(dpi) / 96.0
+	}
+	a.mu.Lock()
+	a.dpi = scale
+	a.clampPetToWorkAreaLocked(wa, scale)
 	px, py := a.petX, a.petY
 	a.mu.Unlock()
+
+	if h != 0 {
+		procSetWindowPos.Call(h, hwndTopmost, uintptr(wa.Left), uintptr(wa.Top),
+			uintptr(wa.Right-wa.Left), uintptr(wa.Bottom-wa.Top), swpNoActivate)
+	}
 	crashLog("monitor", "moved to work area")
 	a.updateWindowRegion(true)
 	// 前端按窗口内坐标渲染，通知它刷新画布尺寸与位置

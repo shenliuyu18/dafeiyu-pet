@@ -319,10 +319,7 @@ func (a *App) restoreAfterFullscreenIfCurrent(h uintptr, generation uint64) {
 		return
 	}
 	wa := a.selectedWorkArea()
-	dpi := getDPI(h)
-	if dpi <= 0 {
-		dpi = 96
-	}
+	scale := a.selectedMonitorDPI(h)
 	a.mu.Lock()
 	if generation != 0 && generation != a.fsGeneration {
 		a.mu.Unlock()
@@ -334,7 +331,7 @@ func (a *App) restoreAfterFullscreenIfCurrent(h uintptr, generation uint64) {
 	}
 	a.fsGeneration++
 	a.workArea = wa
-	a.dpi = float64(dpi) / 96.0
+	a.dpi = scale
 	a.fsHidden = false
 	a.fsHiddenAt = time.Time{}
 	a.fsDecider.commitRestore(time.Now())

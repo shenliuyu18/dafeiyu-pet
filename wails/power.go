@@ -213,13 +213,10 @@ func (a *App) resumeHealthCheck() {
 	}
 
 	wa := a.selectedWorkArea()
-	dpi := getDPI(h)
-	if dpi <= 0 {
-		dpi = 96
-	}
+	scale := a.selectedMonitorDPI(h)
 	a.mu.Lock()
 	a.workArea = wa
-	a.dpi = float64(dpi) / 96.0
+	a.dpi = scale
 	px, py, ps := a.petX, a.petY, a.petScale
 	ww := float64(wa.Right-wa.Left) / a.dpi
 	wh := float64(wa.Bottom-wa.Top) / a.dpi

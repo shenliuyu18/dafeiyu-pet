@@ -204,11 +204,7 @@ func (a *App) refreshGeometryAndClamp() {
 	h := a.hwnd
 	a.mu.Unlock()
 	wa := a.selectedWorkArea()
-	dpi := getDPI(h)
-	if dpi <= 0 {
-		dpi = 96
-	}
-	scale := float64(dpi) / 96.0
+	scale := a.selectedMonitorDPI(h)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.workArea != wa || a.dpi != scale {
@@ -216,21 +212,7 @@ func (a *App) refreshGeometryAndClamp() {
 	}
 	a.workArea = wa
 	a.dpi = scale
-	ww := float64(wa.Right-wa.Left) / scale
-	wh := float64(wa.Bottom-wa.Top) / scale
-	ps := a.petScale
-	if a.petX > ww-80*ps {
-		a.petX = ww - 80*ps
-	}
-	if a.petY > wh-80*ps {
-		a.petY = wh - 80*ps
-	}
-	if a.petX < 0 {
-		a.petX = 0
-	}
-	if a.petY < 0 {
-		a.petY = 0
-	}
+	a.clampPetToWorkAreaLocked(wa, scale)
 }
 
 func (a *App) showWindowLocked() {
@@ -310,15 +292,12 @@ func (a *App) SetupWindow() {
 	}
 	a.hwnd = h
 	wa := a.selectedWorkArea()
-	dpi := getDPI(h)
-	if dpi <= 0 {
-		dpi = 96
-	}
+	scale := a.selectedMonitorDPI(h)
 	// 启动时如果已经有全屏应用在前台，先不要露头，等退出全屏后再显示
 	suppress := a.fullscreenEnabled() && immersiveFullscreenActive()
 	a.mu.Lock()
 	a.workArea = wa
-	a.dpi = float64(dpi) / 96.0
+	a.dpi = scale
 	if suppress {
 		a.fsGeneration++
 		a.fsHidden = true
@@ -558,10 +537,7 @@ func (a *App) cursorLoop() {
 	// 工作区 / DPI 很少变化：以前每 30ms 各查一次系统接口，空闲时纯属白烧 CPU。
 	// 现在每 2 秒核对一次，切显示器或改缩放后仍能在数秒内纠正。
 	wa := a.selectedWorkArea()
-	probeScale := 1.0
-	if dpi := getDPI(a.hwnd); dpi > 0 {
-		probeScale = float64(dpi) / 96.0
-	}
+	probeScale := a.selectedMonitorDPI(a.hwnd)
 	lastProbe := time.Now()
 	for {
 		if a.hwnd == 0 {
@@ -573,11 +549,8 @@ func (a *App) cursorLoop() {
 			lastProbe = now
 			// 必须按用户选中的显示器刷新，否则多屏时每 2 秒会被主屏工作区覆盖、宠物被吸回主屏。
 			wa = a.selectedWorkArea()
-			dpi := getDPI(a.hwnd)
-			if dpi <= 0 {
-				dpi = 96
-			}
-			probeScale = float64(dpi) / 96.0
+			// 直接按目标屏 DPI 探测：跨缩放屏时 GetDpiForWindow 可能滞后拿到旧值。
+			probeScale = a.selectedMonitorDPI(a.hwnd)
 		}
 		var p POINT
 		if ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&p))); ok == 0 {
@@ -594,21 +567,7 @@ func (a *App) cursorLoop() {
 			a.dpi = probeScale
 			// 分辨率/缩放变化后工作区会缩，宠物坐标必须重新夹回，
 			// 否则宠物和命中区会留在屏幕外，表现为“消失/点不到”。
-			ww := float64(wa.Right-wa.Left) / probeScale
-			wh := float64(wa.Bottom-wa.Top) / probeScale
-			ps := a.petScale
-			if a.petX > ww-80*ps {
-				a.petX = ww - 80*ps
-			}
-			if a.petY > wh-80*ps {
-				a.petY = wh - 80*ps
-			}
-			if a.petX < 0 {
-				a.petX = 0
-			}
-			if a.petY < 0 {
-				a.petY = 0
-			}
+			a.clampPetToWorkAreaLocked(wa, probeScale)
 			crashLog("geo-change", fmt.Sprintf("wa %+v->%+v dpi %.2f->%.2f fsHidden=%v", oldWa, wa, oldDpi, probeScale, fsHidden))
 		}
 		px, py, ps, init := a.petX, a.petY, a.petScale, a.petInit

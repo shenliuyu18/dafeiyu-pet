@@ -133,6 +133,22 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
+      - name: 释放磁盘空间（macOS）
+        run: |
+          df -h /
+          # 双架构构建 + 两个 dmg 需要较多临时空间；清掉模拟器等非必需组件
+          sudo rm -rf \
+            /Library/Developer/CoreSimulator/Caches/* \
+            /Library/Developer/CoreSimulator/Devices/* \
+            /Library/Developer/CoreSimulator/Images/* \
+            /Library/Developer/CoreSimulator/Profiles/Runtimes/* \
+            /Applications/Xcode*.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/CoreSimulator/Profiles/Runtimes/* \
+            "$HOME/Library/Developer/CoreSimulator" \
+            "$HOME/Library/Developer/Xcode/DerivedData" \
+            "$HOME/Library/Android/sdk" \
+            "$HOME/Library/Caches/Homebrew" 2>/dev/null || true
+          df -h /
+
       - uses: actions/setup-go@v7
         with:
           go-version-file: wails/go.mod

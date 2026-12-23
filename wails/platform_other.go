@@ -240,6 +240,29 @@ func (a *App) SetupWindow() {
 	}()
 }
 
+// chooseMonitorGeom 按保存的 key 选择显示器；key 为空或失效时回退主屏。
+func chooseMonitorGeom(geos []monitorGeom, key string) (monitorGeom, bool) {
+	var target monitorGeom
+	found := false
+	for _, g := range geos {
+		if g.main {
+			target = g
+			found = true
+		}
+	}
+	if key != "" {
+		for _, g := range geos {
+			if g.key == key {
+				return g, true
+			}
+		}
+	}
+	if !found && len(geos) > 0 {
+		return geos[0], true
+	}
+	return target, found
+}
+
 // fillWorkArea 把窗口铺到选中显示器（默认主屏）的工作区。
 // 优先用平台几何（Linux xrandr / macOS NSScreen）拿到真实原点坐标；
 // 拿不到时退回 Wails 的屏幕尺寸，单屏场景按 (0,0) 处理。
@@ -248,20 +271,7 @@ func (a *App) fillWorkArea() {
 		return
 	}
 	if geos := platformMonitorGeom(); len(geos) > 0 {
-		target := geos[0]
-		for _, g := range geos {
-			if g.main {
-				target = g
-			}
-		}
-		if sel := a.getString("monitor", ""); sel != "" {
-			for _, g := range geos {
-				if g.key == sel {
-					target = g
-					break
-				}
-			}
-		}
+		target, _ := chooseMonitorGeom(geos, a.getString("monitor", ""))
 		a.applyGeom(target)
 		return
 	}
@@ -338,20 +348,7 @@ func (a *App) cursorLoop() {
 		}
 		var w, h int
 		if geos := platformMonitorGeom(); len(geos) > 0 {
-			target := geos[0]
-			for _, g := range geos {
-				if g.main {
-					target = g
-				}
-			}
-			if sel := a.getString("monitor", ""); sel != "" {
-				for _, g := range geos {
-					if g.key == sel {
-						target = g
-						break
-					}
-				}
-			}
+			target, _ := chooseMonitorGeom(geos, a.getString("monitor", ""))
 			w, h = target.w, target.h
 		} else {
 			screens, err := runtime.ScreenGetAll(ctx)
@@ -630,14 +627,8 @@ func (a *App) SetMonitor(key string) map[string]interface{} {
 		return map[string]interface{}{"ok": false, "error": "no context"}
 	}
 	if geos := platformMonitorGeom(); len(geos) > 0 {
-		var target *monitorGeom
-		for i := range geos {
-			if geos[i].key == key || (key == "" && geos[i].main) {
-				target = &geos[i]
-				break
-			}
-		}
-		if target == nil {
+		target, ok := chooseMonitorGeom(geos, key)
+		if !ok {
 			return map[string]interface{}{"ok": false, "error": t3("找不到这块显示器，可能已断开", "That monitor is not connected", "そのモニターは接続されていません")}
 		}
 		saved := ""
@@ -646,7 +637,7 @@ func (a *App) SetMonitor(key string) map[string]interface{} {
 		}
 		a.set("monitor", saved)
 		a.saveState()
-		a.moveToGeom(*target)
+		a.moveToGeom(target)
 		a.mu.Lock()
 		px, py := a.petX, a.petY
 		a.mu.Unlock()

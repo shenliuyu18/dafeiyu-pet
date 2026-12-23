@@ -14,10 +14,15 @@ func platformMonitorGeom() []monitorGeom {
 	if err != nil {
 		return nil
 	}
-	// 形如： 0: +rdp-0 2560/677x1600/423+0+0  rdp-0
+	return parseXrandrMonitors(string(out))
+}
+
+// parseXrandrMonitors 解析 `xrandr --listmonitors` 输出。
+// 形如： 0: +rdp-0 2560/677x1600/423+0+0  rdp-0
+func parseXrandrMonitors(out string) []monitorGeom {
 	re := regexp.MustCompile(`(?m)^\s*(\d+):\s+\+?([^\s]+)\s+(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)`)
 	var list []monitorGeom
-	for _, m := range re.FindAllStringSubmatch(string(out), -1) {
+	for _, m := range re.FindAllStringSubmatch(out, -1) {
 		w, _ := strconv.Atoi(m[3])
 		h, _ := strconv.Atoi(m[4])
 		x, _ := strconv.Atoi(m[5])

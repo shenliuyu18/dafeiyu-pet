@@ -47,12 +47,17 @@ find "$STAGE" -type l ! -exec test -e {} \; -print 2>/dev/null | head -20 || tru
 mkdir -p "$ROOT/dist"
 DMG="$ROOT/dist/${NAME}_${VER}_universal.dmg"
 rm -f "$DMG"
+# hdiutil -srcfolder 自动估算镜像大小对 Lite 包偏小，写到一半 No space left on device。
+# 显式给足：stage 实际占用 +40% +100MB。
+STAGE_KB="$(du -sk "$STAGE" | awk '{print $1}')"
+SIZE_MB=$(( STAGE_KB * 14 / 10240 + 100 ))
+echo "[package-dmg] stage=${STAGE_KB}KB image size=${SIZE_MB}m"
 # hdiutil 偶发失败（Resource busy 等）：重试；输出落文件，失败时把尾部发 annotation
 # （CI 日志经 API 读取会被截断，annotation 是唯一能定位的通道）。
 HDI_LOG="$(mktemp)"
 for attempt in 1 2 3; do
   echo "[package-dmg] hdiutil create attempt ${attempt}: ${DMG}"
-  if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -format UDZO -verbose "$DMG" >"$HDI_LOG" 2>&1; then
+  if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -size "${SIZE_MB}m" -format UDZO -verbose "$DMG" >"$HDI_LOG" 2>&1; then
     cat "$HDI_LOG"
     break
   fi
@@ -64,7 +69,7 @@ for attempt in 1 2 3; do
     # 兜底：换 UDBZ 格式再试一次（UDZO 压缩阶段失败时可绕过）
     echo "[package-dmg] fallback: hdiutil create -format UDBZ"
     rm -f "$DMG"
-    if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -format UDBZ "$DMG" >"$HDI_LOG" 2>&1; then
+    if hdiutil create -volname "大肥鱼桌宠" -srcfolder "$STAGE" -ov -size "${SIZE_MB}m" -format UDBZ "$DMG" >"$HDI_LOG" 2>&1; then
       cat "$HDI_LOG"
       break
     fi

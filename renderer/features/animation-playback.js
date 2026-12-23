@@ -57,28 +57,43 @@ function poseForName(name) {
 // fetch 成 Blob，再用 blob: URL 喂给 <video>。其它平台直接返回原地址，行为不变。
 const MEDIA_BLOB_CACHE_MAX = 24;
 const mediaBlobCache = new Map(); // 源地址 -> Promise<blobUrl>
+const mediaBlobUrlOf = new Map(); // blobUrl -> 源地址（用于 currentSrc 判断）
 function needsBlobMedia() {
   return window.PetLib.mediaSrc.needsBlobMedia(window.__petPlatform);
+}
+function mediaBlobInUse(url) {
+  return [vidElA, vidElB].some((el) => el && (el.currentSrc === url || el.src === url));
 }
 function resolveMediaSrc(src) {
   if (!needsBlobMedia() || !src) return Promise.resolve(src);
   let p = mediaBlobCache.get(src);
-  if (!p) {
-    p = fetch(src).then((r) => {
-      if (!r.ok) throw new Error('media fetch ' + r.status);
-      return r.blob();
-    }).then((b) => URL.createObjectURL(b));
+  if (p) {
+    // LRU：命中后移到队尾，避免正在循环播放的动画被优先淘汰。
+    mediaBlobCache.delete(src);
     mediaBlobCache.set(src, p);
-    // 加载失败要把缓存项摘掉，否则下次一直命中这个 rejected Promise 永不重试。
-    p.catch(() => { if (mediaBlobCache.get(src) === p) mediaBlobCache.delete(src); });
-    if (mediaBlobCache.size > MEDIA_BLOB_CACHE_MAX) {
-      const oldest = mediaBlobCache.keys().next().value;
-      if (oldest !== undefined && oldest !== src) {
-        const oldP = mediaBlobCache.get(oldest);
-        mediaBlobCache.delete(oldest);
-        oldP.then((u) => URL.revokeObjectURL(u)).catch(() => {});
-      }
-    }
+    return p;
+  }
+  p = fetch(src).then((r) => {
+    if (!r.ok) throw new Error('media fetch ' + r.status);
+    return r.blob();
+  }).then((b) => {
+    const u = URL.createObjectURL(b);
+    mediaBlobUrlOf.set(u, src);
+    return u;
+  });
+  mediaBlobCache.set(src, p);
+  // 加载失败要把缓存项摘掉，否则下次一直命中这个 rejected Promise 永不重试。
+  p.catch(() => { if (mediaBlobCache.get(src) === p) mediaBlobCache.delete(src); });
+  while (mediaBlobCache.size > MEDIA_BLOB_CACHE_MAX) {
+    const oldest = mediaBlobCache.keys().next().value;
+    if (oldest === undefined || oldest === src) break;
+    const oldP = mediaBlobCache.get(oldest);
+    mediaBlobCache.delete(oldest);
+    oldP.then((u) => {
+      mediaBlobUrlOf.delete(u);
+      // 双缓冲/当前播放仍在用的 blob 不能 revoke，等它被换下后再由后续淘汰回收。
+      if (!mediaBlobInUse(u)) URL.revokeObjectURL(u);
+    }).catch(() => {});
   }
   return p;
 }
@@ -288,8 +303,11 @@ function playOnce(pool, restart) {
       // 直接 arm 会按旧时长提前结束新动作。只有确认 currentSrc 已经是这段动画才立刻计时。
       const wantBase = String(animSrc(curAnim)).split('/').pop();
       let srcBase = '';
-      try { srcBase = decodeURIComponent(vidEl.currentSrc || '').split('/').pop(); } catch { srcBase = ''; }
-      if (vidEl.readyState >= 1 && srcBase === wantBase) arm();
+      try {
+        const cur = vidEl.currentSrc || '';
+        srcBase = decodeURIComponent(mediaBlobUrlOf.get(cur) || cur).split('/').pop();
+      } catch { srcBase = ''; }
+      if (vidEl.readyState >= 1 && (srcBase === wantBase || window.__lastSrcAnim === curAnim)) arm();
     }
   };
   Promise.resolve(reportRegionNow(true)).then(go, go);

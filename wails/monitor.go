@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -23,15 +24,18 @@ const (
 )
 
 type monitorEnumEntry struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-	X     int32  `json:"x"`
-	Y     int32  `json:"y"`
-	W     int32  `json:"w"`
-	H     int32  `json:"h"`
-	Work  RECT   `json:"work"`
-	DPI   int    `json:"dpi"`
-	Main  bool   `json:"main"`
+	Key string `json:"key"`
+	// LegacyKey 是旧版本的 m<left>_<top> 标识，仅用于兼容已保存的旧设置。
+	LegacyKey string `json:"-"`
+	Device    string `json:"-"`
+	Label     string `json:"label"`
+	X         int32  `json:"x"`
+	Y         int32  `json:"y"`
+	W         int32  `json:"w"`
+	H         int32  `json:"h"`
+	Work      RECT   `json:"work"`
+	DPI       int    `json:"dpi"`
+	Main      bool   `json:"main"`
 }
 
 var procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
@@ -41,6 +45,26 @@ var procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
 
 type monitorEnumCtx struct {
 	out []monitorEnumEntry
+}
+
+// MONITORINFOEXW：带设备名，用于在镜像/同坐标场景下生成唯一 key。
+type monitorInfoExW struct {
+	CbSize    uint32
+	RcMonitor RECT
+	RcWork    RECT
+	DwFlags   uint32
+	SzDevice  [32]uint16
+}
+
+// deviceMoniker 把 \\.\DISPLAY39 之类设备名变成稳定的选项值。
+func deviceMoniker(device string) string {
+	d := strings.TrimPrefix(device, `\\.\`)
+	d = strings.ReplaceAll(d, `\`, "_")
+	d = strings.ReplaceAll(d, " ", "_")
+	if d == "" {
+		return ""
+	}
+	return "d" + d
 }
 
 func monikerOf(mi monitorInfo, idx int) string {
@@ -81,9 +105,15 @@ func itoa(n int) string {
 func listMonitors() []monitorEnumEntry {
 	ctx := &monitorEnumCtx{}
 	cb := syscall.NewCallback(func(hMon uintptr, hdc uintptr, rect uintptr, data uintptr) uintptr {
-		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
-		if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+		ex := monitorInfoExW{CbSize: uint32(unsafe.Sizeof(monitorInfoExW{}))}
+		if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&ex))); ok == 0 {
 			return 1
+		}
+		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{})), RcMonitor: ex.RcMonitor, RcWork: ex.RcWork, DwFlags: ex.DwFlags}
+		device := syscall.UTF16ToString(ex.SzDevice[:])
+		key := deviceMoniker(device)
+		if mi.DwFlags&monitorinfofPrimary != 0 {
+			key = "primary"
 		}
 		dpi := 96
 		if procGetDpiForMonitor.Find() == nil {
@@ -95,15 +125,17 @@ func listMonitors() []monitorEnumEntry {
 		}
 		idx := len(ctx.out)
 		ctx.out = append(ctx.out, monitorEnumEntry{
-			Key:   monikerOf(mi, idx),
-			Label: labelOf(mi, idx),
-			X:     mi.RcMonitor.Left,
-			Y:     mi.RcMonitor.Top,
-			W:     mi.RcMonitor.Right - mi.RcMonitor.Left,
-			H:     mi.RcMonitor.Bottom - mi.RcMonitor.Top,
-			Work:  mi.RcWork,
-			DPI:   dpi,
-			Main:  mi.DwFlags&monitorinfofPrimary != 0,
+			Key:       key,
+			LegacyKey: monikerOf(mi, idx),
+			Device:    device,
+			Label:     labelOf(mi, idx),
+			X:         mi.RcMonitor.Left,
+			Y:         mi.RcMonitor.Top,
+			W:         mi.RcMonitor.Right - mi.RcMonitor.Left,
+			H:         mi.RcMonitor.Bottom - mi.RcMonitor.Top,
+			Work:      mi.RcWork,
+			DPI:       dpi,
+			Main:      mi.DwFlags&monitorinfofPrimary != 0,
 		})
 		return 1
 	})
@@ -125,8 +157,8 @@ func monitorByKey(key string) *monitorEnumEntry {
 	if key == "" {
 		return nil
 	}
-	for _, m := range listMonitors() {
-		if m.Key == key {
+	for _, m := range monitorEntries() {
+		if m.Key == key || m.LegacyKey == key {
 			mm := m
 			return &mm
 		}
@@ -159,6 +191,10 @@ func (a *App) validatedMonitorKey() string {
 		if m.Key == sel {
 			return sel
 		}
+		if m.LegacyKey == sel {
+			// 旧版本保存的是 m<left>_<top>，升级后归一化为设备名 key。
+			return m.Key
+		}
 	}
 	return ""
 }
@@ -190,7 +226,7 @@ func (a *App) SetMonitor(key string) map[string]interface{} {
 	mons := monitorEntries()
 	var target *monitorEnumEntry
 	for i := range mons {
-		if mons[i].Key == key || (key == "" && mons[i].Main) {
+		if mons[i].Key == key || mons[i].LegacyKey == key || (key == "" && mons[i].Main) {
 			target = &mons[i]
 			break
 		}
@@ -200,7 +236,7 @@ func (a *App) SetMonitor(key string) map[string]interface{} {
 	}
 	saved := ""
 	if !target.Main {
-		saved = target.Key
+		saved = target.Key // 保存规范 key（设备名），旧 key 自动升级
 	}
 	a.set("monitor", saved)
 	a.saveState()

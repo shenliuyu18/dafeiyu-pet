@@ -87,3 +87,17 @@ func TestMonitorListDropsMissingSelection(t *testing.T) {
 		t.Fatalf("no current monitor after stale selection: %+v", list)
 	}
 }
+
+func TestDeviceMonikerUnique(t *testing.T) {
+	a := deviceMoniker(`\\.\DISPLAY1`)
+	b := deviceMoniker(`\\.\DISPLAY39`)
+	if a != "dDISPLAY1" || b != "dDISPLAY39" {
+		t.Fatalf("deviceMoniker = %q, %q", a, b)
+	}
+	if a == b {
+		t.Fatalf("device monikers should differ")
+	}
+	if deviceMoniker("") != "" {
+		t.Fatalf("empty device should yield empty key")
+	}
+}

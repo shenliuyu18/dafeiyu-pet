@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	goruntime "runtime"
 	"strconv"
 	"strings"
@@ -241,11 +240,29 @@ func (a *App) SetupWindow() {
 	}()
 }
 
-// fillWorkArea 把窗口铺满主屏。非 Windows 用 Wails 的屏幕信息接口拿尺寸，
-// 失败时保持原尺寸，不影响启动。Wails 的 Screen 不带原点坐标，单屏场景直接用
-// (0,0)；多屏由设置里的"显示器"下拉单独处理（moveToMonitor）。
+// fillWorkArea 把窗口铺到选中显示器（默认主屏）的工作区。
+// 优先用平台几何（Linux xrandr / macOS NSScreen）拿到真实原点坐标；
+// 拿不到时退回 Wails 的屏幕尺寸，单屏场景按 (0,0) 处理。
 func (a *App) fillWorkArea() {
 	if a.ctx == nil {
+		return
+	}
+	if geos := platformMonitorGeom(); len(geos) > 0 {
+		target := geos[0]
+		for _, g := range geos {
+			if g.main {
+				target = g
+			}
+		}
+		if sel := a.getString("monitor", ""); sel != "" {
+			for _, g := range geos {
+				if g.key == sel {
+					target = g
+					break
+				}
+			}
+		}
+		a.applyGeom(target)
 		return
 	}
 	screens, err := runtime.ScreenGetAll(a.ctx)
@@ -266,14 +283,45 @@ func (a *App) fillWorkArea() {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	runtime.WindowSetPosition(a.ctx, 0, 0)
-	runtime.WindowSetSize(a.ctx, w, h)
+	a.applyGeom(monitorGeom{key: "0", x: 0, y: 0, w: w, h: h, main: true})
+}
+
+// applyGeom 把窗口铺到指定几何并同步工作区。
+func (a *App) applyGeom(g monitorGeom) {
+	runtime.WindowSetPosition(a.ctx, g.x, g.y)
+	runtime.WindowSetSize(a.ctx, g.w, g.h)
 	a.mu.Lock()
-	a.workArea = RECT{Left: 0, Top: 0, Right: int32(w), Bottom: int32(h)}
+	a.workArea = RECT{Left: int32(g.x), Top: int32(g.y), Right: int32(g.x + g.w), Bottom: int32(g.y + g.h)}
 	a.mu.Unlock()
 }
 
-// cursorLoop 与 Windows 对齐：每隔 2 秒核对一次主屏尺寸，分辨率/显示器变更后重铺工作区。
+// moveToGeom 切屏：铺窗口 + 把宠物坐标夹回新工作区 + 通知前端。
+func (a *App) moveToGeom(g monitorGeom) {
+	a.applyGeom(g)
+	a.mu.Lock()
+	ww, wh := float64(g.w), float64(g.h)
+	ps := a.petScale
+	if a.petX > ww-80*ps {
+		a.petX = ww - 80*ps
+	}
+	if a.petY > wh-80*ps {
+		a.petY = wh - 80*ps
+	}
+	if a.petX < 0 {
+		a.petX = 0
+	}
+	if a.petY < 0 {
+		a.petY = 0
+	}
+	px, py := a.petX, a.petY
+	a.mu.Unlock()
+	a.updateWindowRegion(true)
+	a.emit("monitor-changed", map[string]interface{}{
+		"x": px, "y": py, "w": g.w, "h": g.h,
+	})
+}
+
+// cursorLoop 与 Windows 对齐：每隔 2 秒核对当前显示器尺寸，分辨率/显示器变更后重铺工作区。
 func (a *App) cursorLoop() {
 	for {
 		time.Sleep(2 * time.Second)
@@ -288,20 +336,39 @@ func (a *App) cursorLoop() {
 		if ctx == nil {
 			continue
 		}
-		screens, err := runtime.ScreenGetAll(ctx)
-		if err != nil || len(screens) == 0 {
-			continue
-		}
-		target := screens[0]
-		for i := range screens {
-			if screens[i].IsPrimary {
-				target = screens[i]
-				break
+		var w, h int
+		if geos := platformMonitorGeom(); len(geos) > 0 {
+			target := geos[0]
+			for _, g := range geos {
+				if g.main {
+					target = g
+				}
 			}
-		}
-		w, h := target.Size.Width, target.Size.Height
-		if w <= 0 || h <= 0 {
-			w, h = target.Width, target.Height
+			if sel := a.getString("monitor", ""); sel != "" {
+				for _, g := range geos {
+					if g.key == sel {
+						target = g
+						break
+					}
+				}
+			}
+			w, h = target.w, target.h
+		} else {
+			screens, err := runtime.ScreenGetAll(ctx)
+			if err != nil || len(screens) == 0 {
+				continue
+			}
+			target := screens[0]
+			for i := range screens {
+				if screens[i].IsPrimary {
+					target = screens[i]
+					break
+				}
+			}
+			w, h = target.Size.Width, target.Size.Height
+			if w <= 0 || h <= 0 {
+				w, h = target.Width, target.Height
+			}
 		}
 		if w <= 0 || h <= 0 {
 			continue
@@ -517,31 +584,6 @@ type monitorGeom struct {
 	main       bool
 }
 
-// linuxMonitorGeom 用 xrandr 解析各显示器几何；macOS 或无 xrandr 时返回空。
-func linuxMonitorGeom() []monitorGeom {
-	if goruntime.GOOS == "darwin" {
-		return nil
-	}
-	out, err := exec.Command("xrandr", "--listmonitors").Output()
-	if err != nil {
-		return nil
-	}
-	// 形如： 0: +rdp-0 2560/677x1600/423+0+0  rdp-0
-	re := regexp.MustCompile(`(?m)^\s*(\d+):\s+\+?([^\s]+)\s+(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)`)
-	var list []monitorGeom
-	for _, m := range re.FindAllStringSubmatch(string(out), -1) {
-		w, _ := strconv.Atoi(m[3])
-		h, _ := strconv.Atoi(m[4])
-		x, _ := strconv.Atoi(m[5])
-		y, _ := strconv.Atoi(m[6])
-		list = append(list, monitorGeom{
-			key: m[1], label: m[2], x: x, y: y, w: w, h: h,
-			main: len(list) == 0,
-		})
-	}
-	return list
-}
-
 func (a *App) MonitorList() map[string]interface{} {
 	a.mu.Lock()
 	selected := ""
@@ -551,7 +593,7 @@ func (a *App) MonitorList() map[string]interface{} {
 	a.mu.Unlock()
 
 	monitors := make([]map[string]interface{}, 0, 1)
-	if geos := linuxMonitorGeom(); len(geos) > 0 {
+	if geos := platformMonitorGeom(); len(geos) > 0 {
 		for _, g := range geos {
 			cur := selected == g.key || (selected == "" && g.main)
 			monitors = append(monitors, map[string]interface{}{
@@ -584,23 +626,31 @@ func (a *App) MonitorList() map[string]interface{} {
 }
 
 func (a *App) SetMonitor(key string) map[string]interface{} {
-	a.mu.Lock()
-	if a.state != nil {
-		a.state["monitor"] = key
-	}
-	a.mu.Unlock()
-	a.saveState()
 	if a.ctx == nil {
 		return map[string]interface{}{"ok": false, "error": "no context"}
 	}
-	if geos := linuxMonitorGeom(); len(geos) > 0 {
-		i, err := strconv.Atoi(key)
-		if err != nil || i < 0 || i >= len(geos) {
-			return map[string]interface{}{"ok": false, "error": "invalid monitor"}
+	if geos := platformMonitorGeom(); len(geos) > 0 {
+		var target *monitorGeom
+		for i := range geos {
+			if geos[i].key == key || (key == "" && geos[i].main) {
+				target = &geos[i]
+				break
+			}
 		}
-		g := geos[i]
-		runtime.WindowSetPosition(a.ctx, g.x, g.y)
-		return map[string]interface{}{"ok": true, "monitor": key}
+		if target == nil {
+			return map[string]interface{}{"ok": false, "error": t3("找不到这块显示器，可能已断开", "That monitor is not connected", "そのモニターは接続されていません")}
+		}
+		saved := ""
+		if !target.main {
+			saved = target.key
+		}
+		a.set("monitor", saved)
+		a.saveState()
+		a.moveToGeom(*target)
+		a.mu.Lock()
+		px, py := a.petX, a.petY
+		a.mu.Unlock()
+		return map[string]interface{}{"ok": true, "monitor": saved, "x": px, "y": py, "w": target.w, "h": target.h}
 	}
 	if screens, err := runtime.ScreenGetAll(a.ctx); err == nil {
 		i, perr := strconv.Atoi(key)

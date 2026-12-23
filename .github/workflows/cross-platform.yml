@@ -29,13 +29,23 @@ jobs:
         run: |
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 缓存 macOS 透明素材
+        id: cache-anims-mac
+        uses: actions/cache@v4
+        with:
+          path: assets/anims-mac
+          key: anims-mac-v1-${{ hashFiles('assets/anims/**', 'tools/pipeline/encode_hevc_alpha.sh') }}
+          restore-keys: |
+            anims-mac-v1-
       - name: 确认 ffmpeg 可用
+        if: steps.cache-anims-mac.outputs.cache-hit != 'true'
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
             brew install ffmpeg
           fi
           ffmpeg -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
       - name: 生成 macOS 透明素材（HEVC with Alpha）
+        if: steps.cache-anims-mac.outputs.cache-hit != 'true'
         # WKWebView 不支持 VP9 WebM 的 alpha 通道（透明区渲染成黑底）。
         # 这里把内置动画另转一份 HEVC-with-Alpha 的 .mov（苹果原生支持），
         # 放进 assets/anims-mac/ 并写 manifest.json；主进程把名单传给前端，

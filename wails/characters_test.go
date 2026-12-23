@@ -14,6 +14,15 @@ import (
 	"time"
 )
 
+// setTestConfigDir 把 os.UserConfigDir 指到临时目录：Windows 看 APPDATA，
+// Linux 看 XDG_CONFIG_HOME，macOS 看 HOME；三者都设，避免测试写到真实用户配置。
+func setTestConfigDir(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+}
+
 func TestPackForVariant(t *testing.T) {
 	p := CatalogPack{
 		ID: "gemini", URL: "full.zip", ZipBytes: 100,
@@ -199,7 +208,7 @@ func TestValidateManifestAcceptsMovForMacPack(t *testing.T) {
 
 func TestExtractMacMovPack(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("APPDATA", tmp)
+	setTestConfigDir(t, tmp)
 	a := &App{}
 	manifest := `{
 		"schemaVersion": 1, "id": "my_mac_pack", "name": "Mac娘", "cover": "cover.webp",
@@ -346,7 +355,7 @@ func TestValidateManifestSprite(t *testing.T) {
 }
 
 func TestDownloadAndInstallRejectsDeclaredOversizedZip(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir())
+	setTestConfigDir(t, t.TempDir())
 	a := &App{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", fmt.Sprint(maxPackBytes+1))
@@ -363,7 +372,7 @@ func TestDownloadAndInstallRejectsDeclaredOversizedZip(t *testing.T) {
 }
 
 func TestDownloadAndInstallRejectsOversizedChunkedZip(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir())
+	setTestConfigDir(t, t.TempDir())
 	a := &App{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.(http.Flusher).Flush() // 不声明 Content-Length，强制走分块读取路径。
@@ -382,7 +391,7 @@ func TestDownloadAndInstallRejectsOversizedChunkedZip(t *testing.T) {
 
 func TestInstallCharacterSerializesSameID(t *testing.T) {
 	allowLoopbackDownloadsForTest(t)
-	t.Setenv("APPDATA", t.TempDir())
+	setTestConfigDir(t, t.TempDir())
 	a := &App{}
 	const id = "my_pet-1"
 	zipPath := filepath.Join(t.TempDir(), "pack.zip")
@@ -491,7 +500,7 @@ func TestCharacterOperationsWaitForInstall(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("APPDATA", t.TempDir())
+			setTestConfigDir(t, t.TempDir())
 			a := &App{}
 			started := make(chan struct{})
 			release := make(chan struct{})
@@ -543,7 +552,7 @@ func TestCharacterOperationsWaitForInstall(t *testing.T) {
 }
 
 func TestExtractPackRollsBackOldPackWhenFinalRenameFails(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir())
+	setTestConfigDir(t, t.TempDir())
 	a := &App{}
 	const id = "my_pet-1"
 	final := filepath.Join(a.charactersDir(), id)
@@ -578,7 +587,7 @@ func TestExtractPackRollsBackOldPackWhenFinalRenameFails(t *testing.T) {
 }
 
 func TestExtractPackKeepsOldPackWhenRollbackRenameFails(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir())
+	setTestConfigDir(t, t.TempDir())
 	a := &App{}
 	const id = "my_pet-1"
 	final := filepath.Join(a.charactersDir(), id)
@@ -615,7 +624,7 @@ func TestExtractPackKeepsOldPackWhenRollbackRenameFails(t *testing.T) {
 func TestInstallCharacterRoundTripsDialogue(t *testing.T) {
 	allowLoopbackDownloadsForTest(t)
 	tmp := t.TempDir()
-	t.Setenv("APPDATA", tmp)
+	setTestConfigDir(t, tmp)
 	a := &App{}
 	manifest := `{
 		"schemaVersion": 1,
@@ -660,7 +669,7 @@ func TestInstallCharacterRoundTripsDialogue(t *testing.T) {
 
 func TestInstallCharacterFromWrappedZip(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("APPDATA", tmp)
+	setTestConfigDir(t, tmp)
 	a := &App{}
 
 	evil := validPackFiles("", testManifest("my_pet-1"))

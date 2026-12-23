@@ -12,7 +12,9 @@ permissions:
 jobs:
   macos:
     name: macOS 构建
-    runs-on: macos-15
+    # 应用产物是 darwin/amd64；macos-15 (arm64) 排队容量紧张经常被取消，
+    # 用 Intel 原生 runner 也更贴合目标架构。
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -40,10 +42,22 @@ jobs:
       - name: 确认 ffmpeg 可用
         if: steps.cache-anims-mac.outputs.cache-hit != 'true'
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            brew install ffmpeg
+          ffmpeg_bin="$(command -v ffmpeg || true)"
+          if [ -z "$ffmpeg_bin" ]; then
+            case "$(uname -m)" in
+              arm64) asset=ffmpeg-darwin-arm64.gz ;;
+              x86_64) asset=ffmpeg-darwin-x64.gz ;;
+              *) echo "unsupported arch: $(uname -m)"; exit 1 ;;
+            esac
+            mkdir -p "$RUNNER_TEMP/mac-ffmpeg"
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/$asset" \
+              | gunzip > "$RUNNER_TEMP/mac-ffmpeg/ffmpeg"
+            chmod +x "$RUNNER_TEMP/mac-ffmpeg/ffmpeg"
+            ffmpeg_bin="$RUNNER_TEMP/mac-ffmpeg/ffmpeg"
+            echo "$RUNNER_TEMP/mac-ffmpeg" >> "$GITHUB_PATH"
+            echo "FFMPEG_BIN=$ffmpeg_bin" >> "$GITHUB_ENV"
           fi
-          ffmpeg -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
+          "$ffmpeg_bin" -hide_banner -decoders 2>/dev/null | grep -q libvpx-vp9 && echo "libvpx-vp9 ok"
       - name: 生成 macOS 透明素材（HEVC with Alpha）
         if: steps.cache-anims-mac.outputs.cache-hit != 'true'
         # WKWebView 不支持 VP9 WebM 的 alpha 通道（透明区渲染成黑底）。

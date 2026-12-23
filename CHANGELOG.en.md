@@ -22,6 +22,12 @@ macOS / Linux support is in development; this version is not released yet and th
 -   **Auto-update (Linux / macOS)**: matches AppImage / deb / dmg assets per platform; when running as AppImage it atomically replaces itself and relaunches after the download, while deb / dmg are opened with the system handler
 -   **Meeting-day backfill (Linux / macOS)**: reads the directory creation time via `stat` (falls back to change time when Linux has no birth time), so upgrading an existing install no longer restarts the count at "day 1"
 
+### Fixed
+
+-   **Multi-monitor (Windows / macOS / Linux)**: Linux now uses the monitor name as a stable key (with legacy numeric-key migration), parses the `*` primary marker and negative offsets; macOS / Linux re-lay the window on the full geometry (including origin) after same-size screen changes or unplugging; Windows clamps with the target monitor's DPI immediately when crossing DPI scales, avoiding the stale value from `GetDpiForWindow`; the monitor enumeration callback is now reused to avoid exhausting callback slots over long runs
+-   **Linux video playback**: the Linux front-end fetches animations into blob URLs before feeding `<video>` (working around WebKitGTK GStreamer rejecting the `wails://` custom scheme); the `.deb` now depends on `gstreamer1.0-plugins-bad` to keep the VP9 alpha channel
+-   **CI**: the macOS build uses a native x86_64 `macos-15-intel` runner to avoid arm64 queue cancellations, and falls back to a static ffmpeg (with libvpx-vp9) on cache misses
+
 ### Verified
 
 -   On a real X11 desktop (Xvfb + Openbox): fullscreen hide/restore, tray service name and menu, click-through input region, keychain encryption round-trip, and AppImage launch

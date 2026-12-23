@@ -22,6 +22,12 @@
 -   **自动更新（Linux / macOS）**：按平台匹配 AppImage / deb / dmg 资产；以 AppImage 运行时下载完成后原子替换自身并自动重新拉起，deb / dmg 交给系统默认程序打开
 -   **相遇日回填（Linux / macOS）**：用 `stat` 读取目录创建时间（Linux 不支持 birth time 时退回 change time），老安装升级不再从「第 1 天」重新计
 
+### 修复
+
+-   **多显示器（Windows / macOS / Linux）**：Linux 改用显示器名作为稳定 key（兼容旧版序号 key 迁移），正确解析 `*` 主屏标记与负偏移坐标；macOS / Linux 切换同尺寸显示器或拔屏后按完整几何（含原点）重新铺窗；Windows 跨缩放屏切换直接用目标屏 DPI 夹取，避免 `GetDpiForWindow` 迟滞拿到旧值；显示器枚举回调改为复用，避免长期运行耗尽回调槽位
+-   **Linux 视频播放**：Linux 前端把动画素材 fetch 成 blob URL 再交给 `<video>`（绕开 WebKitGTK GStreamer 不认 `wails://` 自定义协议），`.deb` 依赖补充 `gstreamer1.0-plugins-bad` 以保留 VP9 alpha 透明通道
+-   **CI**：macOS 构建改用 `macos-15-intel` 原生 x86_64 runner，避开 arm64 runner 排队被取消；缓存未命中时改用静态 ffmpeg（含 libvpx-vp9）
+
 ### 验证
 
 -   在真实 X11 桌面（Xvfb + Openbox）实机验证：全屏隐藏/恢复、托盘服务名与菜单、点击穿透输入区域、钥匙串加解密往返、AppImage 启动

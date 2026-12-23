@@ -22,6 +22,12 @@ macOS / Linux 版を開発中です。本バージョンはまだリリースし
 -   **自動更新（Linux / macOS）**：AppImage / deb / dmg をプラットフォームごとに照合。AppImage 実行中はダウンロード後に自分自身をアトミックに置き換えて再起動し、deb / dmg は OS の既定アプリで開きます
 -   **出会った日の補完（Linux / macOS）**：`stat` でディレクトリ作成日時を取得（Linux で birth time が無い場合は change time にフォールバック）。既存インストールの更新で「1 日目」に戻りません
 
+### 修正
+
+-   **マルチモニター（Windows / macOS / Linux）**：Linux はモニター名を安定した key として使用（旧連番 key からの移行にも対応）し、`*` 主表示マーカーと負のオフセットを正しく解析。macOS / Linux は同サイズの画面切替やモニター取り外し後に原点を含む完全なジオメトリでウィンドウを再配置。Windows は DPI の異なる画面へ移動する際、対象モニターの DPI を即座に使ってクランプし、`GetDpiForWindow` の遅延による古い値を回避。モニター列挙コールバックを再利用し、長時間稼働でのコールバック枠の枯渇を防止
+-   **Linux の動画再生**：Linux フロントエンドはアニメーションを fetch して blob URL にしてから `<video>` に渡す（WebKitGTK GStreamer が `wails://` 独自スキームを拒否する問題を回避）。`.deb` の依存に `gstreamer1.0-plugins-bad` を追加し、VP9 の alpha チャンネルを保持
+-   **CI**：macOS ビルドをネイティブ x86_64 の `macos-15-intel` runner に変更して arm64 runner の待ちキャンセルを回避し、キャッシュミス時は静的な ffmpeg（libvpx-vp9 含む）を使用
+
 ### 検証
 
 -   実際の X11 デスクトップ（Xvfb + Openbox）で、全画面の非表示/復帰、トレイのサービス名とメニュー、クリック透過の入力領域、キーチェーンの暗号化往復、AppImage の起動を確認

@@ -29,5 +29,3 @@ func platformMonitorGeom() []monitorGeom {
 	}
 	return list
 }
-
-var _ = unsafe.Pointer(nil)

@@ -33,6 +33,7 @@ func isolateStateFiles(t *testing.T) string {
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
 	previous := isolatedMode
 	isolatedMode = true
 	t.Cleanup(func() { isolatedMode = previous })

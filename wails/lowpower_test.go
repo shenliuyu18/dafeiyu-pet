@@ -12,6 +12,8 @@ func TestPowerOptsAtStartupReadsRootState(t *testing.T) {
 	t.Cleanup(func() { isolatedMode = prevIso })
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
 	root := configRootDir()
 	_ = os.MkdirAll(root, 0o755)
 	_ = os.WriteFile(filepath.Join(root, "dafeiyu-state.json"), []byte(`{"lowPower": true}`), 0o644)
@@ -28,7 +30,10 @@ func TestSetLowPowerReportsRestartNeed(t *testing.T) {
 	prevIso := isolatedMode
 	isolatedMode = true
 	t.Cleanup(func() { isolatedMode = prevIso })
-	t.Setenv("APPDATA", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
 
 	prevActive := lowPowerActive
 	lowPowerActive = false
@@ -37,6 +42,15 @@ func TestSetLowPowerReportsRestartNeed(t *testing.T) {
 	a := &App{state: map[string]interface{}{"lowPower": false}}
 	a.statePath = filepath.Join(t.TempDir(), "dafeiyu-state.json")
 	a.instancePath = filepath.Join(t.TempDir(), "inst.json")
+
+	if !lowPowerSupported() {
+		// macOS 没有关闭 GPU 合成的公开接口：返回 unsupported，不落盘、不提示重启。
+		r := a.SetLowPower(true)
+		if r["ok"] != false || r["supported"] != false {
+			t.Fatalf("unsupported platform should reject low power: %#v", r)
+		}
+		return
+	}
 
 	r := a.SetLowPower(true)
 	if r["restartRequired"] != true {

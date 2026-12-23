@@ -41,3 +41,24 @@ func TestSelectedWorkAreaFallsBackToPrimaryWhenUnknown(t *testing.T) {
 		t.Fatalf("fallback work area invalid: %+v", wa)
 	}
 }
+
+func TestMonitorListForUIAlwaysHasSelection(t *testing.T) {
+	prev := isolatedMode
+	isolatedMode = true
+	t.Cleanup(func() { isolatedMode = prev })
+
+	a := &App{state: map[string]interface{}{}}
+	list := a.monitorListForUI()
+	if len(list) == 0 {
+		t.Fatalf("monitor list is empty")
+	}
+	found := false
+	for _, m := range list {
+		if cur, _ := m["current"].(bool); cur {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no current monitor in %+v", list)
+	}
+}

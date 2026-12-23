@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"sort"
 	"syscall"
 	"unsafe"
@@ -133,11 +134,26 @@ func monitorByKey(key string) *monitorEnumEntry {
 	return nil
 }
 
+// monitorEntries 返回枚举结果；枚举失败时用主屏工作区兜底，保证设置页始终有一项可选。
+func monitorEntries() []monitorEnumEntry {
+	mons := listMonitors()
+	if len(mons) > 0 {
+		return mons
+	}
+	wa := getWorkArea()
+	w := wa.Right - wa.Left
+	h := wa.Bottom - wa.Top
+	return []monitorEnumEntry{{
+		Key: "primary", Label: fmt.Sprintf("%d×%d", w, h),
+		X: wa.Left, Y: wa.Top, W: w, H: h, Work: wa, DPI: 96, Main: true,
+	}}
+}
+
 // monitorListForUI 返回设置页需要的显示器列表；首个平铺项表示“跟随主屏”。
 func (a *App) monitorListForUI() []map[string]interface{} {
 	out := make([]map[string]interface{}, 0, maxInstances)
 	sel := a.getString("monitor", "")
-	for i, m := range listMonitors() {
+	for i, m := range monitorEntries() {
 		label := m.Label
 		if i == 0 {
 			label = "主屏 · " + label
@@ -157,7 +173,7 @@ func (a *App) MonitorList() map[string]interface{} {
 
 // SetMonitor 切换宠物所在显示器：写入状态、移动窗口、夹取宠物位置。
 func (a *App) SetMonitor(key string) map[string]interface{} {
-	mons := listMonitors()
+	mons := monitorEntries()
 	var target *monitorEnumEntry
 	for i := range mons {
 		if mons[i].Key == key || (key == "" && mons[i].Main) {

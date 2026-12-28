@@ -978,9 +978,10 @@ func (a *App) extractPackWithRename(id, zipPath, prefix string, rename func(stri
 		if name == "" || name == "." || name == ".." {
 			continue
 		}
-		dst, err := safeJoin(tmpDir, name)
-		if err != nil {
-			return err
+		dst := filepath.Join(tmpDir, filepath.FromSlash(name))
+		if !strings.HasPrefix(dst, filepath.Clean(tmpDir)+string(os.PathSeparator)) {
+			// 二次防御：即使上面的校验被绕过，也确保落盘路径不逃逸出 tmpDir。
+			return errors.New("zip 内含非法路径")
 		}
 		if zf.FileInfo().IsDir() {
 			os.MkdirAll(dst, 0o755)

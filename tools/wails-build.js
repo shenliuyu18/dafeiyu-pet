@@ -134,7 +134,8 @@ try {
       ], { stdio: 'ignore' });
     } catch { /* 没运行就跳过 */ }
     console.log(`[wails] 静默安装到本机（${productName}）…`);
-    const r = spawnSync('cmd.exe', ['/c', 'start', '/wait', '', outInstaller, '/S'], { stdio: 'inherit' });
+    // 直接以参数方式启动安装器（不经 cmd.exe/shell），避免命令注入；spawnSync 本身会等待结束
+    const r = spawnSync(outInstaller, ['/S'], { stdio: 'inherit' });
     console.log('[wails] 安装器退出码:', r.status);
     if (fs.existsSync(installedExe)) {
       spawn(installedExe, [], { detached: true, stdio: 'ignore' }).unref();

@@ -5,6 +5,10 @@ name: Perf
 on:
   workflow_dispatch:
 
+# 最小权限：仅需读取仓库内容即可完成构建/性能检查
+permissions:
+  contents: read
+
 jobs:
   windows:
     name: 真机性能预算
